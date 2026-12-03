@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mode="${1:-auto}"
+
+if [[ "$mode" == "auto" ]]; then
+  hour=$((10#$(date +%H)))
+  if ((hour >= 8 && hour < 20)); then
+    mode="light"
+  else
+    mode="dark"
+  fi
+fi
+
+case "$mode" in
+dark)
+  gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'
+  gsettings set org.gnome.desktop.interface gtk-theme 'Breeze-Dark'
+  plasma-apply-colorscheme BreezeDark >/dev/null 2>&1 || true
+  # Icons
+  gsettings set org.gnome.desktop.interface icon-theme 'breeze-dark'
+  kwriteconfig6 --file kdeglobals --group Icons --key Theme breeze-dark >/dev/null 2>&1 || true
+  ;;
+light)
+  gsettings set org.gnome.desktop.interface color-scheme 'prefer-light'
+  gsettings set org.gnome.desktop.interface gtk-theme 'Breeze'
+  plasma-apply-colorscheme BreezeLight >/dev/null 2>&1 || true
+  # Icons
+  gsettings set org.gnome.desktop.interface icon-theme 'breeze'
+  kwriteconfig6 --file kdeglobals --group Icons --key Theme breeze >/dev/null 2>&1 || true
+  ;;
+*)
+  echo "Usage: $0 [light|dark|auto]" >&2
+  exit 1
+  ;;
+esac

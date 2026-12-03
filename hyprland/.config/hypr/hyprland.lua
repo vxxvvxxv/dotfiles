@@ -74,7 +74,7 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd("keepassxc")
 	hl.exec_cmd("corectrl")
 
-	hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP")
+	hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP QT_QPA_PLATFORMTHEME")
 end)
 
 -----------------------------
@@ -84,6 +84,7 @@ end)
 -- https://wiki.hypr.land/Configuring/Advanced-and-Cool/Environment-variables/
 hl.env("XCURSOR_SIZE", "24")
 hl.env("HYPRCURSOR_SIZE", "24")
+hl.env("QT_QPA_PLATFORMTHEME", "kde")
 
 -------------------
 ---- PERMISSIONS ----

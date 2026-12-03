@@ -5,6 +5,7 @@ DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 PACKAGES=(
   backgrounds
+  darkman
   foot
   hyprcwd
   hypridle
@@ -13,6 +14,7 @@ PACKAGES=(
   hyprmocha
   hyprpaper
   nvim
+  switch-theme
   waybar
   wofi
   zsh
