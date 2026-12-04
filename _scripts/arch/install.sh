@@ -24,13 +24,16 @@ yay -S neovim \
   rustup \
   python \
   nodejs \
+  npm \
   bottom \
   gdu \
   ripgrep \
   tree-sitter \
+  tree-sitter-cli \
   git \
   curl \
   wget \
+  unzip \
   stow \
   starship \
   zoxide \
@@ -43,10 +46,19 @@ yay -S hyprland \
   hypridle \
   hyprlock \
   hyprpaper \
+  hyprshot \
   waybar \
   wofi \
   catppuccin-cursors-mocha \
-  swaync
+  swaync \
+  swayosd \
+  ddcutil \
+  socat \
+  wl-clipboard \
+  playerctl \
+  polkit-kde-agent \
+  xdg-desktop-portal-hyprland \
+  xdg-desktop-portal-gtk
 
 # work
 yay -S aws-cli-v2 \

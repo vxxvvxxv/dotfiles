@@ -4,8 +4,11 @@ set -euo pipefail
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 PACKAGES=(
+  antigravity
+  auto-brightness
   backgrounds
   darkman
+  electron
   foot
   hyprcwd
   hypridle

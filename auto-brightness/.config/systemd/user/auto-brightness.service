@@ -1,0 +1,7 @@
+[Unit]
+Description=Auto-adjust Dell U3223QE brightness by solar radiation & weather
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/auto-brightness

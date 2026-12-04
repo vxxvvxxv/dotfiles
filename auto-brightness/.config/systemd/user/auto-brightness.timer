@@ -1,0 +1,10 @@
+[Unit]
+Description=Run auto-brightness every 15 minutes
+
+[Timer]
+OnStartupSec=30s
+OnCalendar=*:0/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

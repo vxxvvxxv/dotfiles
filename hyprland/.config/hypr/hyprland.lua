@@ -63,8 +63,8 @@ local menu = "wofi --show drun"
 -- https://wiki.hypr.land/Configuring/Basics/Autostart/
 -- (аналог exec-once; выполняется один раз при старте)
 hl.on("hyprland.start", function()
-	hl.exec_cmd("hyprctl setcursor catppuccin-mocha-dark-cursors 28")
-	-- hl.exec_cmd("/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1")
+	hl.exec_cmd("hyprctl setcursor catppuccin-mocha-dark-cursors 24")
+	hl.exec_cmd("/usr/lib/polkit-kde-authentication-agent-1")
 
 	hl.exec_cmd("waybar")
 	hl.exec_cmd("hyprpaper")
@@ -73,6 +73,10 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd("dropbox")
 	hl.exec_cmd("keepassxc")
 	hl.exec_cmd("corectrl")
+
+	-- Swayosd
+	hl.exec_cmd("swayosd-server")
+	hl.exec_cmd("~/.config/hypr/layout-osd.sh")
 
 	hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP QT_QPA_PLATFORMTHEME")
 end)
@@ -206,10 +210,6 @@ hl.config({
 		preserve_split = true, -- You probably want this
 	},
 
-	master = {
-		new_status = "master",
-	},
-
 	misc = {
 		force_default_wallpaper = -1, -- 0 или 1 отключает аниме-обои
 		disable_hyprland_logo = false, -- true отключает логотип / аниме-фон
@@ -241,13 +241,6 @@ hl.config({
 -- Жесты (раньше было закомментировано: workspace_swipe = false)
 -- hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
 
--- Настройки для конкретного устройства
--- https://wiki.hypr.land/Configuring/Advanced-and-Cool/Devices/
-hl.device({
-	name = "epic-mouse-v1",
-	sensitivity = -0.5,
-})
-
 ---------------------
 ---- KEYBINDINGS ----
 ---------------------
@@ -256,80 +249,261 @@ hl.device({
 -- local mainMod = "SUPER" -- клавиша "Windows"
 local mainMod = "ALT" -- ALT как основной модификатор
 
-hl.bind(mainMod .. " + return", hl.dsp.exec_cmd("~/.config/hypr/hyprcwd.bash " .. terminal .. ' "$(hyprcwd)"'))
-hl.bind(mainMod .. " + C", hl.dsp.window.close())
-hl.bind(mainMod .. " + M", hl.dsp.exit())
-hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager))
-hl.bind(mainMod .. " + V", hl.dsp.window.float({ action = "toggle" }))
-hl.bind(mainMod .. " + SPACE", hl.dsp.exec_cmd(menu))
-hl.bind(mainMod .. " + P", hl.dsp.window.pseudo()) -- dwindle
--- ВНИМАНИЕ: ALT+J в старом конфиге был забинжен дважды (togglesplit и movefocus down),
--- поэтому срабатывали оба действия. Я оставил как было; лучше перенеси togglesplit на другую клавишу.
-hl.bind(mainMod .. " + J", hl.dsp.layout("togglesplit")) -- dwindle
+-- Шпаргалка по всем горячим клавишам (wofi)
+hl.bind(
+	mainMod .. " + slash",
+	hl.dsp.exec_cmd("~/.config/hypr/keybinds.py"),
+	{ desc = "Показать список горячих клавиш" }
+)
+
+-- Основные приложения и действия
+hl.bind(
+	mainMod .. " + return",
+	hl.dsp.exec_cmd("~/.config/hypr/hyprcwd.bash " .. terminal .. ' "$(hyprcwd)"'),
+	{ desc = "Открыть терминал (" .. terminal .. ")" }
+)
+hl.bind(
+	mainMod .. " + E",
+	hl.dsp.exec_cmd(fileManager),
+	{ desc = "Файловый менеджер (" .. fileManager .. ")" }
+)
+hl.bind(mainMod .. " + SPACE", hl.dsp.exec_cmd(menu), { desc = "Меню приложений (wofi)" })
+hl.bind(
+	mainMod .. " + N",
+	hl.dsp.exec_cmd("swaync-client -t -sw"),
+	{ desc = "Центр уведомлений (swaync)" }
+)
+hl.bind(
+	mainMod .. " + A",
+	hl.dsp.exec_cmd("~/.config/waybar/scripts/audio_changer.py"),
+	{ desc = "Выбрать аудиоустройство" }
+)
+hl.bind(
+	mainMod .. " + T",
+	hl.dsp.exec_cmd("darkman toggle"),
+	{ desc = "Переключить светлую/тёмную тему" }
+)
+
+-- Управление окнами
+hl.bind(mainMod .. " + C", hl.dsp.window.close(), { desc = "Закрыть активное окно" })
+hl.bind(
+	mainMod .. " + F",
+	hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" }),
+	{ desc = "Полный экран" }
+)
+hl.bind(
+	mainMod .. " + SHIFT + F",
+	hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" }),
+	{ desc = "Развернуть окно (с баром)" }
+)
+hl.bind(
+	mainMod .. " + V",
+	hl.dsp.window.float({ action = "toggle" }),
+	{ desc = "Плавающий режим окна" }
+)
+hl.bind(mainMod .. " + P", hl.dsp.window.pseudo(), { desc = "Псевдо-тайлинг (dwindle)" })
+hl.bind(
+	mainMod .. " + SHIFT + P",
+	hl.dsp.window.pin(),
+	{ desc = "Закрепить плавающее окно на всех воркспейсах" }
+)
+hl.bind(
+	mainMod .. " + O",
+	hl.dsp.layout("togglesplit"),
+	{ desc = "Переключить направление сплита (dwindle)" }
+)
+hl.bind(
+	mainMod .. " + SHIFT + O",
+	hl.dsp.window.move({ monitor = "+1" }),
+	{ desc = "Перенести окно на другой монитор" }
+)
 
 -- Фокус на соседнее окно: mainMod + H/J/K/L
-hl.bind(mainMod .. " + H", hl.dsp.focus({ direction = "left" }))
-hl.bind(mainMod .. " + J", hl.dsp.focus({ direction = "down" }))
-hl.bind(mainMod .. " + K", hl.dsp.focus({ direction = "up" }))
-hl.bind(mainMod .. " + L", hl.dsp.focus({ direction = "right" }))
+hl.bind(mainMod .. " + H", hl.dsp.focus({ direction = "left" }), { desc = "Фокус: влево" })
+hl.bind(mainMod .. " + J", hl.dsp.focus({ direction = "down" }), { desc = "Фокус: вниз" })
+hl.bind(mainMod .. " + K", hl.dsp.focus({ direction = "up" }), { desc = "Фокус: вверх" })
+hl.bind(mainMod .. " + L", hl.dsp.focus({ direction = "right" }), { desc = "Фокус: вправо" })
+
+-- Поменять окно местами: mainMod + SHIFT + H/J/K/L
+hl.bind(
+	mainMod .. " + SHIFT + H",
+	hl.dsp.window.swap({ direction = "left" }),
+	{ desc = "Поменять окно: влево" }
+)
+hl.bind(
+	mainMod .. " + SHIFT + J",
+	hl.dsp.window.swap({ direction = "down" }),
+	{ desc = "Поменять окно: вниз" }
+)
+hl.bind(
+	mainMod .. " + SHIFT + K",
+	hl.dsp.window.swap({ direction = "up" }),
+	{ desc = "Поменять окно: вверх" }
+)
+hl.bind(
+	mainMod .. " + SHIFT + L",
+	hl.dsp.window.swap({ direction = "right" }),
+	{ desc = "Поменять окно: вправо" }
+)
+
+-- Изменение размера окна с клавиатуры: mainMod + CTRL + H/J/K/L
+hl.bind(
+	mainMod .. " + CTRL + H",
+	hl.dsp.window.resize({ x = -40, y = 0, relative = true }),
+	{ repeating = true, desc = "Размер окна: уже" }
+)
+hl.bind(
+	mainMod .. " + CTRL + L",
+	hl.dsp.window.resize({ x = 40, y = 0, relative = true }),
+	{ repeating = true, desc = "Размер окна: шире" }
+)
+hl.bind(
+	mainMod .. " + CTRL + K",
+	hl.dsp.window.resize({ x = 0, y = -40, relative = true }),
+	{ repeating = true, desc = "Размер окна: ниже" }
+)
+hl.bind(
+	mainMod .. " + CTRL + J",
+	hl.dsp.window.resize({ x = 0, y = 40, relative = true }),
+	{ repeating = true, desc = "Размер окна: выше" }
+)
 
 -- Переключение воркспейсов: mainMod + [0-9]
 -- Перенос активного окна на воркспейс: mainMod + SHIFT + [0-9]
 for i = 1, 10 do
 	local key = i % 10 -- 10 -> клавиша 0
-	hl.bind(mainMod .. " + " .. key, hl.dsp.focus({ workspace = i }))
-	hl.bind(mainMod .. " + SHIFT + " .. key, hl.dsp.window.move({ workspace = i }))
+	hl.bind(
+		mainMod .. " + " .. key,
+		hl.dsp.focus({ workspace = i }),
+		{ desc = "Воркспейс: перейти на " .. i }
+	)
+	hl.bind(
+		mainMod .. " + SHIFT + " .. key,
+		hl.dsp.window.move({ workspace = i }),
+		{ desc = "Воркспейс: перенести окно на " .. i }
+	)
 end
 
 -- Спец. воркспейс (scratchpad)
-hl.bind(mainMod .. " + S", hl.dsp.workspace.toggle_special("magic"))
-hl.bind(mainMod .. " + SHIFT + S", hl.dsp.window.move({ workspace = "special:magic" }))
+hl.bind(
+	mainMod .. " + S",
+	hl.dsp.workspace.toggle_special("magic"),
+	{ desc = "Показать/скрыть scratchpad" }
+)
+hl.bind(
+	mainMod .. " + SHIFT + S",
+	hl.dsp.window.move({ workspace = "special:magic" }),
+	{ desc = "Отправить окно в scratchpad" }
+)
 
 -- Прокрутка воркспейсов колесом мыши
-hl.bind(mainMod .. " + mouse_down", hl.dsp.focus({ workspace = "e+1" }))
-hl.bind(mainMod .. " + mouse_up", hl.dsp.focus({ workspace = "e-1" }))
+hl.bind(
+	mainMod .. " + mouse_down",
+	hl.dsp.focus({ workspace = "e+1" }),
+	{ desc = "Следующий воркспейс" }
+)
+hl.bind(
+	mainMod .. " + mouse_up",
+	hl.dsp.focus({ workspace = "e-1" }),
+	{ desc = "Предыдущий воркспейс" }
+)
 
 -- Перемещение / изменение размера окон: mainMod + ЛКМ / ПКМ
-hl.bind(mainMod .. " + mouse:272", hl.dsp.window.drag(), { mouse = true })
-hl.bind(mainMod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
+hl.bind(
+	mainMod .. " + mouse:272",
+	hl.dsp.window.drag(),
+	{ mouse = true, desc = "Перетащить окно мышкой" }
+)
+hl.bind(
+	mainMod .. " + mouse:273",
+	hl.dsp.window.resize(),
+	{ mouse = true, desc = "Изменить размер окна мышкой" }
+)
 
--- Мультимедиа: громкость и яркость (bindel -> locked + repeating)
+-- Мультимедиа: громкость и яркость монитора Dell U3223QE (DDC/CI)
 hl.bind(
 	"XF86AudioRaiseVolume",
-	hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+"),
-	{ locked = true, repeating = true }
+	hl.dsp.exec_cmd("~/.config/hypr/volume.sh +5"),
+	{ locked = true, repeating = true, desc = "Громкость +5%" }
 )
 hl.bind(
 	"XF86AudioLowerVolume",
-	hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"),
-	{ locked = true, repeating = true }
+	hl.dsp.exec_cmd("~/.config/hypr/volume.sh -5"),
+	{ locked = true, repeating = true, desc = "Громкость -5%" }
 )
 hl.bind(
 	"XF86AudioMute",
-	hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"),
-	{ locked = true, repeating = true }
+	hl.dsp.exec_cmd("swayosd-client --output-volume mute-toggle"),
+	{ locked = true, repeating = true, desc = "Выключить/включить звук" }
 )
 hl.bind(
 	"XF86AudioMicMute",
-	hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"),
-	{ locked = true, repeating = true }
+	hl.dsp.exec_cmd("swayosd-client --input-volume mute-toggle"),
+	{ locked = true, repeating = true, desc = "Выключить/включить микрофон" }
 )
-hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("brightnessctl -e4 -n2 set 5%+"), { locked = true, repeating = true })
-hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("brightnessctl -e4 -n2 set 5%-"), { locked = true, repeating = true })
+
+-- Яркость Dell U3223QE (клавиши яркости + SUPER + / - для обычных клавиатур)
+hl.bind(
+	"XF86MonBrightnessUp",
+	hl.dsp.exec_cmd("~/.config/hypr/brightness.sh +10"),
+	{ locked = true, desc = "Яркость Dell U3223QE +10%" }
+)
+hl.bind(
+	"XF86MonBrightnessDown",
+	hl.dsp.exec_cmd("~/.config/hypr/brightness.sh -10"),
+	{ locked = true, desc = "Яркость Dell U3223QE -10%" }
+)
+hl.bind(
+	"SUPER + equal",
+	hl.dsp.exec_cmd("~/.config/hypr/brightness.sh +10"),
+	{ locked = true, desc = "Яркость Dell U3223QE +10%" }
+)
+hl.bind(
+	"SUPER + minus",
+	hl.dsp.exec_cmd("~/.config/hypr/brightness.sh -10"),
+	{ locked = true, desc = "Яркость Dell U3223QE -10%" }
+)
+hl.bind(
+	"SUPER + 0",
+	hl.dsp.exec_cmd("~/.local/bin/auto-brightness --force"),
+	{ locked = true, desc = "Автояркость Dell U3223QE (по солнцу и погоде)" }
+)
 
 -- Требуется playerctl (bindl -> locked)
-hl.bind("XF86AudioNext", hl.dsp.exec_cmd("playerctl next"), { locked = true })
-hl.bind("XF86AudioPause", hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
-hl.bind("XF86AudioPlay", hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
-hl.bind("XF86AudioPrev", hl.dsp.exec_cmd("playerctl previous"), { locked = true })
+hl.bind(
+	"XF86AudioNext",
+	hl.dsp.exec_cmd("swayosd-client --playerctl next"),
+	{ locked = true, desc = "Следующий трек" }
+)
+hl.bind(
+	"XF86AudioPause",
+	hl.dsp.exec_cmd("swayosd-client --playerctl play-pause"),
+	{ locked = true, desc = "Пауза / воспроизведение" }
+)
+hl.bind(
+	"XF86AudioPlay",
+	hl.dsp.exec_cmd("swayosd-client --playerctl play-pause"),
+	{ locked = true, desc = "Пауза / воспроизведение" }
+)
+hl.bind(
+	"XF86AudioPrev",
+	hl.dsp.exec_cmd("swayosd-client --playerctl prev"),
+	{ locked = true, desc = "Предыдущий трек" }
+)
 
--- Требуется wpctl & wofi
-hl.bind("F4", hl.dsp.exec_cmd("~/.config/waybar/scripts/audio_changer.py"))
+-- Скриншоты
+hl.bind("Print", hl.dsp.exec_cmd("hyprshot -m window"), { desc = "Скриншот окна" })
+hl.bind("SHIFT + Print", hl.dsp.exec_cmd("hyprshot -m region"), { desc = "Скриншот области" })
+hl.bind("CTRL + Print", hl.dsp.exec_cmd("hyprshot -m output"), { desc = "Скриншот всего экрана" })
+hl.bind(
+	mainMod .. " + Print",
+	hl.dsp.exec_cmd("hyprshot -m region --clipboard-only"),
+	{ desc = "Скриншот области в буфер" }
+)
 
-hl.bind("Print", hl.dsp.exec_cmd("hyprshot -m window"))
-hl.bind("SHIFT + Print", hl.dsp.exec_cmd("hyprshot -m region"))
--- В старом конфиге было $SUPER_SHIFT (переменная нигде не определена), поэтому бинд, скорее всего, не работал.
-hl.bind("SUPER + SHIFT + L", hl.dsp.exec_cmd("hyprlock"))
+-- Сессия
+hl.bind("SUPER + SHIFT + L", hl.dsp.exec_cmd("hyprlock"), { desc = "Заблокировать экран" })
+hl.bind("SUPER + SHIFT + M", hl.dsp.exit(), { desc = "Выйти из Hyprland" })
 
 --------------------------------
 ---- WINDOWS AND WORKSPACES ----
@@ -339,22 +513,50 @@ hl.bind("SUPER + SHIFT + L", hl.dsp.exec_cmd("hyprlock"))
 -- https://wiki.hypr.land/Configuring/Basics/Workspace-Rules/
 
 -- Игнорировать запросы maximize от приложений
--- hl.window_rule({
---     name = "suppress-maximize-events",
---     match = { class = ".*" },
---     suppress_event = "maximize",
--- })
+hl.window_rule({
+	name = "suppress-maximize-events",
+	match = { class = ".*" },
+	suppress_event = "maximize",
+})
 
 -- Фикс проблем с перетаскиванием в XWayland
--- hl.window_rule({
---     name = "fix-xwayland-drags",
---     match = {
---         class = "^$",
---         title = "^$",
---         xwayland = true,
---         float = true,
---         fullscreen = false,
---         pin = false,
---     },
---     no_focus = true,
--- })
+hl.window_rule({
+	name = "fix-xwayland-drags",
+	match = {
+		class = "^$",
+		title = "^$",
+		xwayland = true,
+		float = true,
+		fullscreen = false,
+		pin = false,
+	},
+	no_focus = true,
+})
+
+-- Плавающие утилиты и диалоги
+hl.window_rule({
+	name = "float-pavucontrol",
+	match = { class = "^(org\\.pulseaudio\\.pavucontrol|pavucontrol)$" },
+	float = true,
+})
+
+hl.window_rule({
+	name = "float-corectrl",
+	match = { class = "^org\\.corectrl\\.CoreCtrl$" },
+	float = true,
+})
+
+hl.window_rule({
+	name = "float-pip",
+	match = { title = "^(Picture-in-Picture|Картинка в картинке)$" },
+	float = true,
+	pin = true,
+})
+
+-- Размытие фона для SwayOSD
+hl.layer_rule({
+	name = "blur-swayosd",
+	match = { namespace = "^swayosd$" },
+	blur = true,
+	ignore_alpha = 0.5,
+})

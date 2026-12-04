@@ -14,20 +14,21 @@ fi
 
 case "$mode" in
 dark)
-  gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'
   gsettings set org.gnome.desktop.interface gtk-theme 'Breeze-Dark'
-  plasma-apply-colorscheme BreezeDark >/dev/null 2>&1 || true
-  # Icons
   gsettings set org.gnome.desktop.interface icon-theme 'breeze-dark'
+  plasma-apply-colorscheme BreezeDark >/dev/null 2>&1 || true
   kwriteconfig6 --file kdeglobals --group Icons --key Theme breeze-dark >/dev/null 2>&1 || true
+  # Даём GTK/Qt применить новую тему до отправки сигнала color-scheme через портал (фикс рассинхрона Electron #48736)
+  sleep 0.2
+  gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'
   ;;
 light)
-  gsettings set org.gnome.desktop.interface color-scheme 'prefer-light'
   gsettings set org.gnome.desktop.interface gtk-theme 'Breeze'
-  plasma-apply-colorscheme BreezeLight >/dev/null 2>&1 || true
-  # Icons
   gsettings set org.gnome.desktop.interface icon-theme 'breeze'
+  plasma-apply-colorscheme BreezeLight >/dev/null 2>&1 || true
   kwriteconfig6 --file kdeglobals --group Icons --key Theme breeze >/dev/null 2>&1 || true
+  sleep 0.2
+  gsettings set org.gnome.desktop.interface color-scheme 'prefer-light'
   ;;
 *)
   echo "Usage: $0 [light|dark|auto]" >&2

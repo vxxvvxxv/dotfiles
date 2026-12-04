@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""
+Автояркость монитора Dell U3223QE по солнечной освещённости и облачности (Open-Meteo).
+Координаты читаются из ~/.config/darkman/config.yaml (fallback — Астана).
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+# Настройки диапазона яркости (%)
+MIN_BRIGHT = 20        # Ночь (0 Вт/м²)
+MAX_BRIGHT = 85        # Яркий солнечный полдень (>= MAX_RAD Вт/м²)
+MAX_RAD = 700.0        # Вт/м² для максимальной яркости
+GAMMA = 0.45           # Перцептивная кривая (глаз воспринимает свет нелинейно)
+MANUAL_COOLDOWN = 3600 # Пауза после ручной смены яркости (секунды, 1 час)
+
+DEFAULT_LAT = 51.1694
+DEFAULT_LNG = 71.4491
+
+HOME = Path.home()
+DARKMAN_CFG = HOME / ".config" / "darkman" / "config.yaml"
+BRIGHTNESS_BIN = HOME / ".config" / "hypr" / "brightness.sh"
+MANUAL_FILE = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "dell-brightness.manual"
+
+
+def read_coords() -> tuple[float, float]:
+    lat, lng = DEFAULT_LAT, DEFAULT_LNG
+    if DARKMAN_CFG.is_file():
+        text = DARKMAN_CFG.read_text(encoding="utf-8", errors="ignore")
+        m_lat = re.search(r"^\s*lat\s*:\s*([+-]?\d+(?:\.\d+)?)", text, re.M)
+        m_lng = re.search(r"^\s*lng\s*:\s*([+-]?\d+(?:\.\d+)?)", text, re.M)
+        if m_lat and m_lng:
+            lat, lng = float(m_lat.group(1)), float(m_lng.group(1))
+    return lat, lng
+
+
+def fetch_weather(lat: float, lng: float) -> dict | None:
+    url = (
+        "https://api.open-meteo.com/v1/forecast"
+        f"?latitude={lat:.4f}&longitude={lng:.4f}"
+        "&current=shortwave_radiation,cloud_cover,is_day"
+        "&timezone=auto"
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": "auto-brightness/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return data.get("current")
+    except Exception:
+        return None
+
+
+def calc_target(current: dict | None) -> tuple[int, str]:
+    if current is not None:
+        rad = float(current.get("shortwave_radiation") or 0.0)
+        clouds = current.get("cloud_cover")
+        is_day = int(current.get("is_day") or 0)
+
+        if is_day == 0 and rad <= 5.0:
+            target = MIN_BRIGHT
+        else:
+            norm = min(max(rad, 0.0), MAX_RAD) / MAX_RAD
+            target = round(MIN_BRIGHT + (MAX_BRIGHT - MIN_BRIGHT) * (norm ** GAMMA))
+
+        info = f"rad={rad:.0f} W/m², clouds={clouds}%, is_day={is_day}"
+        return target, info
+
+    # Fallback без интернета: ориентируемся на darkman
+    try:
+        mode = subprocess.check_output(
+            ["darkman", "get"], text=True, stderr=subprocess.DEVNULL, timeout=3
+        ).strip()
+        target = MIN_BRIGHT if mode == "dark" else 55
+        return target, f"offline fallback (darkman={mode})"
+    except Exception:
+        return 45, "offline fallback (default)"
+
+
+def manual_override_active() -> bool:
+    if not MANUAL_FILE.is_file():
+        return False
+    try:
+        ts = int(MANUAL_FILE.read_text().strip())
+        return (time.time() - ts) < MANUAL_COOLDOWN
+    except Exception:
+        return False
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Auto-brightness for Dell U3223QE")
+    parser.add_argument("--dry-run", action="store_true", help="Показать расчёт без применения")
+    parser.add_argument("--force", action="store_true", help="Игнорировать паузу после ручной регулировки")
+    args = parser.parse_args()
+
+    if not args.force and not args.dry_run and manual_override_active():
+        print("Skipped: recent manual brightness adjustment (<1h ago)")
+        return
+
+    lat, lng = read_coords()
+    current = fetch_weather(lat, lng)
+    target, info = calc_target(current)
+
+    print(f"Coords: {lat:.4f}, {lng:.4f} | {info} -> target={target}%")
+
+    if args.dry_run:
+        return
+
+    if not BRIGHTNESS_BIN.is_file():
+        print(f"Brightness script not found: {BRIGHTNESS_BIN}", file=sys.stderr)
+        sys.exit(1)
+
+    flag = "--auto-osd" if args.force else "--auto"
+    subprocess.run([str(BRIGHTNESS_BIN), flag, str(target)], check=False)
+
+
+if __name__ == "__main__":
+    main()
