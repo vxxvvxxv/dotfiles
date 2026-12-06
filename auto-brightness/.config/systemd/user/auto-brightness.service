@@ -1,6 +1,5 @@
 [Unit]
-Description=Auto-adjust Dell U3223QE brightness by solar radiation & weather
-After=network-online.target
+Description=Auto-adjust screen brightness by solar radiation & weather
 
 [Service]
 Type=oneshot
