@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Приятный мягкий «поп» из темы Ocean (альтернатива: /usr/share/sounds/freedesktop/stereo/audio-volume-change.oga)
+# Приятный мягкий «поп» из темы Ocean (fallback: стандартная тема freedesktop на Ubuntu)
 SOUND="/usr/share/sounds/ocean/stereo/audio-volume-change.oga"
+if [[ ! -f "$SOUND" ]]; then
+  SOUND="/usr/share/sounds/freedesktop/stereo/audio-volume-change.oga"
+fi
 
 action="${1:-}"
 

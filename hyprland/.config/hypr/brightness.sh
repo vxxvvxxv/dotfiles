@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Dell U3223QE (by serial number, survives I2C bus renumbering)
+# Универсальное управление яркостью:
+# - на ноутбуке (есть /sys/class/backlight/*) — через brightnessctl;
+# - на десктопе — внешний монитор Dell U3223QE через ddcutil (по серийному номеру).
 SERIAL="H6S7FH3"
 DDC_OPTS=(--sn "$SERIAL" --noverify --sleep-multiplier 0.1)
 RUNTIME="${XDG_RUNTIME_DIR:-/tmp}"
@@ -9,12 +11,27 @@ LOCK_FILE="$RUNTIME/dell-brightness.lock"
 STATE_FILE="$RUNTIME/dell-brightness.val"
 MANUAL_FILE="$RUNTIME/dell-brightness.manual"
 
+HAS_BACKLIGHT=false
+if compgen -G "/sys/class/backlight/*" >/dev/null && command -v brightnessctl >/dev/null 2>&1; then
+  HAS_BACKLIGHT=true
+fi
+
 action="${1:-get}"
 
 exec 9>"$LOCK_FILE"
 flock -x 9
 
 get_current() {
+  if $HAS_BACKLIGHT; then
+    local cur
+    cur="$(brightnessctl -m 2>/dev/null | awk -F, 'NR==1 {gsub(/%/, "", $4); print $4+0}')"
+    if [[ -n "$cur" ]]; then
+      printf '%s\n' "$cur" >"$STATE_FILE"
+      printf '%s\n' "$cur"
+    fi
+    return
+  fi
+
   if [[ -f "$STATE_FILE" ]] && (( $(date +%s) - $(stat -c %Y "$STATE_FILE") < 10 )); then
     cat "$STATE_FILE"
     return
@@ -31,7 +48,12 @@ get_current() {
 set_brightness() {
   local val="$1"
   local notify="${2:-yes}"
-  ddcutil "${DDC_OPTS[@]}" setvcp 10 "$val" >/dev/null 2>&1
+  if $HAS_BACKLIGHT; then
+    (( val < 2 )) && val=2
+    brightnessctl -q set "${val}%" >/dev/null 2>&1
+  else
+    ddcutil "${DDC_OPTS[@]}" setvcp 10 "$val" >/dev/null 2>&1
+  fi
   printf '%s\n' "$val" >"$STATE_FILE"
   if [[ "$notify" == "yes" ]]; then
     date +%s >"$MANUAL_FILE"

@@ -7,39 +7,74 @@
 -- mocha.lua должен лежать рядом с этим файлом.
 local mocha = require("mocha")
 
+local function file_exists(path)
+	if not io or not io.open then
+		return false
+	end
+	local f = io.open(path, "r")
+	if f then
+		f:close()
+		return true
+	end
+	return false
+end
+
+-- Определяем ноутбук по наличию встроенной подсветки или батареи
+local is_laptop = file_exists("/sys/class/backlight/dp_aux_backlight")
+	or file_exists("/sys/class/power_supply/qcom-battmgr-bat")
+	or file_exists("/sys/class/power_supply/BAT0")
+
 ------------------
 ---- MONITORS ----
 ------------------
 
 -- https://wiki.hypr.land/Configuring/Basics/Monitors/
--- DP на материнской плате
-hl.monitor({
-	output = "DP-1",
-	mode = "3840x2160@60",
-	position = "0x0",
-	scale = 1.5,
-})
+if is_laptop then
+	-- Встроенный OLED-экран ноутбука (Lenovo Yoga Slim 7x, 2944x1840)
+	hl.monitor({
+		output = "eDP-1",
+		mode = "preferred",
+		position = "0x0",
+		scale = 2,
+	})
 
--- HDMI для ТВ: 10 бит и включённый HDR
-hl.monitor({
-	output = "HDMI-A-5",
-	mode = "3840x2160@60",
-	position = "auto",
-	scale = 3,
-	bitdepth = 10,
-	cm = "hdr",
-	sdrbrightness = 1.2,
-	sdrsaturation = 1.0,
-})
+	-- Внешние мониторы по USB-C / DP
+	hl.monitor({
+		output = "",
+		mode = "preferred",
+		position = "auto",
+		scale = "auto",
+	})
+else
+	-- DP на материнской плате
+	hl.monitor({
+		output = "DP-1",
+		mode = "3840x2160@60",
+		position = "0x0",
+		scale = 1.5,
+	})
 
--- DP (монитор) с 10 бит (HDR на самом мониторе)
-hl.monitor({
-	output = "DP-5",
-	mode = "3840x2160@60",
-	position = "0x0",
-	scale = 1.5,
-	bitdepth = 10,
-})
+	-- HDMI для ТВ: 10 бит и включённый HDR
+	hl.monitor({
+		output = "HDMI-A-5",
+		mode = "3840x2160@60",
+		position = "auto",
+		scale = 3,
+		bitdepth = 10,
+		cm = "hdr",
+		sdrbrightness = 1.2,
+		sdrsaturation = 1.0,
+	})
+
+	-- DP (монитор) с 10 бит (HDR на самом мониторе)
+	hl.monitor({
+		output = "DP-5",
+		mode = "3840x2160@60",
+		position = "0x0",
+		scale = 1.5,
+		bitdepth = 10,
+	})
+end
 
 hl.config({
 	render = {
@@ -64,15 +99,22 @@ local menu = "wofi --show drun"
 -- (аналог exec-once; выполняется один раз при старте)
 hl.on("hyprland.start", function()
 	hl.exec_cmd("hyprctl setcursor catppuccin-mocha-dark-cursors 24")
-	hl.exec_cmd("/usr/lib/polkit-kde-authentication-agent-1")
+	hl.exec_cmd(
+		'for p in /usr/lib/polkit-kde-authentication-agent-1 /usr/lib/*/libexec/polkit-kde-authentication-agent-1 /usr/libexec/polkit-kde-authentication-agent-1; do [ -x "$p" ] && exec "$p"; done'
+	)
 
 	hl.exec_cmd("waybar")
 	hl.exec_cmd("hyprpaper")
 	hl.exec_cmd("swaync")
 	hl.exec_cmd("hypridle")
-	hl.exec_cmd("dropbox")
+	hl.exec_cmd("command -v dropbox >/dev/null && dropbox")
 	hl.exec_cmd("keepassxc")
-	hl.exec_cmd("corectrl")
+	hl.exec_cmd("command -v corectrl >/dev/null && corectrl")
+
+	if is_laptop then
+		hl.exec_cmd("command -v nm-applet >/dev/null && nm-applet --indicator")
+		hl.exec_cmd("command -v blueman-applet >/dev/null && blueman-applet")
+	end
 
 	-- Swayosd
 	hl.exec_cmd("swayosd-server")
@@ -233,13 +275,13 @@ hl.config({
 		sensitivity = 0, -- -1.0 - 1.0, 0 — без изменений
 
 		touchpad = {
-			natural_scroll = false,
+			natural_scroll = true,
 		},
 	},
 })
 
--- Жесты (раньше было закомментировано: workspace_swipe = false)
--- hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
+-- Жест переключения воркспейсов 3 пальцами на тачпаде
+hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
 
 ---------------------
 ---- KEYBINDINGS ----

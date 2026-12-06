@@ -24,3 +24,12 @@ case "$OS" in
 esac
 
 bash "$SCRIPT_DIR/_scripts/stow.sh"
+
+# Activate user systemd services/timers (darkman + auto-brightness) when a user bus is active
+if command -v systemctl &>/dev/null && systemctl --user show-environment &>/dev/null; then
+  systemctl --user daemon-reload || true
+  systemctl --user enable --now auto-brightness.timer 2>/dev/null || true
+  if systemctl --user list-unit-files darkman.service &>/dev/null; then
+    systemctl --user enable --now darkman.service 2>/dev/null || true
+  fi
+fi

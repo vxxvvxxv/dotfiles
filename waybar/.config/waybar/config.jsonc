@@ -6,8 +6,10 @@
   "modules-center": ["hyprland/window"],
   "modules-right": [
     "tray",
+    "network",
     "pulseaudio",
     "temperature",
+    "battery",
     "hyprland/language",
     "clock",
   ],
@@ -81,6 +83,14 @@
   //     },
   //     "on-click": "pavucontrol"
   // }
+  "network": {
+    "format-wifi": "  {essid} ({signalStrength}%)",
+    "format-ethernet": "󰈀  {ifname}",
+    "tooltip-format": "{ifname}: {ipaddr}/{cidr} via {gwaddr}",
+    "format-linked": "{ifname} (No IP)",
+    "format-disconnected": "󰤭  Disconnected",
+    "on-click": "nm-connection-editor",
+  },
   "pulseaudio": {
     "format": "{icon}  {volume}%",
     "format-bluetooth": "{icon} {volume}%  {format_source}",
@@ -101,10 +111,28 @@
   },
   "temperature": {
     "interval": 10,
-    "hwmon-path": "/sys/devices/platform/coretemp.0/hwmon/hwmon4/temp1_input",
+    "hwmon-path": [
+      "/sys/devices/platform/coretemp.0/hwmon/hwmon4/temp1_input",
+      "/sys/devices/platform/coretemp.0/hwmon/hwmon3/temp1_input",
+      "/sys/devices/platform/coretemp.0/hwmon/hwmon2/temp1_input",
+      "/sys/class/thermal/thermal_zone11/temp",
+      "/sys/class/thermal/thermal_zone2/temp",
+    ],
     "critical-threshold": 100,
     "format-critical": " {temperatureC}",
     "format": " {temperatureC}°C",
+  },
+  "battery": {
+    "states": {
+      "warning": 30,
+      "critical": 15,
+    },
+    "format": "{icon}  {capacity}%",
+    "format-full": "{icon}  {capacity}%",
+    "format-charging": "  {capacity}%",
+    "format-plugged": "  {capacity}%",
+    "format-alt": "{time}  {icon}",
+    "format-icons": ["", "", "", "", ""],
   },
   "hyprland/language": {
     "format": "  {}",

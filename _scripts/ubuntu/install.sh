@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ARCH=$(dpkg --print-architecture)  # amd64 | arm64
 case "$ARCH" in
     amd64) GOARCH="amd64"; LAZYGIT_ARCH="linux_x86_64"; NVIM_ARCH="x86_64"; LAZYDOCKER_ARCH="Linux_x86_64"; K9S_ARCH="Linux_amd64"; AWS_ARCH="x86_64"; YAZI_ARCH="x86_64-unknown-linux-gnu"; VIMONGO_ARCH="Linux_x86_64" ;;
@@ -168,18 +169,30 @@ else
     curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b /usr/local/bin
 fi
 
-# --- nerd fonts (symbols) ---
-echo "-> Nerd Fonts (Symbols Only)"
-FONT_DIR="$HOME/.local/share/fonts/NerdFontsSymbols"
-if [ -d "$FONT_DIR" ] && ls "$FONT_DIR"/*.ttf &>/dev/null; then
-    echo "   already installed"
-else
-    mkdir -p "$FONT_DIR"
-    NERD_VERSION=$(curl -s https://api.github.com/repos/ryanoasis/nerd-fonts/releases/latest | grep -oP '"tag_name":\s*"\K[^"]+')
-    curl -fsSL "https://github.com/ryanoasis/nerd-fonts/releases/download/${NERD_VERSION}/NerdFontsSymbolsOnly.tar.xz" -o /tmp/NerdFontsSymbols.tar.xz
-    tar xf /tmp/NerdFontsSymbols.tar.xz -C "$FONT_DIR"
-    rm -f /tmp/NerdFontsSymbols.tar.xz
-    fc-cache -f "$FONT_DIR"
+# --- nerd fonts (symbols + JetBrainsMono, CascadiaCode, SpaceMono) ---
+echo "-> Nerd Fonts"
+NERD_BASE_DIR="$HOME/.local/share/fonts/NerdFonts"
+NERD_PACKS=(NerdFontsSymbolsOnly JetBrainsMono CascadiaCode SpaceMono)
+NERD_VERSION=""
+NERD_UPDATED=false
+for pack in "${NERD_PACKS[@]}"; do
+    PACK_DIR="$NERD_BASE_DIR/$pack"
+    if [ -d "$PACK_DIR" ] && compgen -G "$PACK_DIR/*.[ot]tf" >/dev/null; then
+        echo "   $pack: already installed"
+    else
+        if [ -z "$NERD_VERSION" ]; then
+            NERD_VERSION=$(curl -s https://api.github.com/repos/ryanoasis/nerd-fonts/releases/latest | grep -oP '"tag_name":\s*"\K[^"]+')
+        fi
+        echo "   $pack: downloading ($NERD_VERSION)"
+        mkdir -p "$PACK_DIR"
+        curl -fsSL "https://github.com/ryanoasis/nerd-fonts/releases/download/${NERD_VERSION}/${pack}.tar.xz" -o "/tmp/${pack}.tar.xz"
+        tar xf "/tmp/${pack}.tar.xz" -C "$PACK_DIR"
+        rm -f "/tmp/${pack}.tar.xz"
+        NERD_UPDATED=true
+    fi
+done
+if $NERD_UPDATED; then
+    fc-cache -f "$NERD_BASE_DIR"
 fi
 
 # --- ghostty ---
@@ -191,12 +204,7 @@ else
 fi
 
 # --- hyprland & friends ---
-echo "-> hyprland"
-if command -v Hyprland &>/dev/null; then
-    echo "   already installed"
-else
-    echo "   NOTE: install via official guide — https://wiki.hyprland.org/Getting-Started/Installation/"
-fi
+bash "$SCRIPT_DIR/install_hyprland.sh"
 
 # --- aws cli v2 ---
 echo "-> aws-cli v2"

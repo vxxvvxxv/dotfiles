@@ -1,0 +1,363 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ==============================================================================
+# Ubuntu (amd64 / arm64) installer for Hyprland 0.57+ (Lua config support)
+# and the full desktop ecosystem matching _scripts/arch/install.sh.
+#
+# Installs Hyprland + fresh hypr* libs self-contained into /opt/hyprland
+# (so Ubuntu's system apt libraries remain untouched and conflict-free),
+# symlinks binaries to /usr/local/bin, and registers the GDM/SDDM Wayland session.
+#
+# Usage:
+#   bash _scripts/ubuntu/install_hyprland.sh [--rebuild]
+# ==============================================================================
+
+FORCE_REBUILD=false
+if [[ "${1:-}" == "--rebuild" ]]; then
+    FORCE_REBUILD=true
+fi
+
+PREFIX="/opt/hyprland"
+JOBS="$(nproc)"
+
+# Compatible release set for Hyprland 0.57.x (native Lua config hl.*)
+WAYLAND_PROTOCOLS_TAG="${WAYLAND_PROTOCOLS_TAG:-1.49}"
+HYPRLAND_PROTOCOLS_TAG="${HYPRLAND_PROTOCOLS_TAG:-v0.8.0}"
+HYPRWAYLAND_SCANNER_TAG="${HYPRWAYLAND_SCANNER_TAG:-v0.4.6}"
+HYPRUTILS_TAG="${HYPRUTILS_TAG:-v0.14.4}"
+HYPRLANG_TAG="${HYPRLANG_TAG:-v0.6.8}"
+HYPRCURSOR_TAG="${HYPRCURSOR_TAG:-v0.1.14}"
+HYPRGRAPHICS_TAG="${HYPRGRAPHICS_TAG:-v0.8.0}"
+HYPRWIRE_TAG="${HYPRWIRE_TAG:-v0.3.1}"
+AQUAMARINE_TAG="${AQUAMARINE_TAG:-v0.16.0}"
+HYPRLAND_TAG="${HYPRLAND_TAG:-v0.57.2}"
+HYPRLAND_VER="${HYPRLAND_TAG#v}"
+DARKMAN_TAG="${DARKMAN_TAG:-v2.3.1}"
+
+# Authenticate sudo upfront once and keep the credential alive during compilation
+sudo -v
+while true; do sudo -n true; sleep 50; kill -0 "$$" || exit; done 2>/dev/null &
+SUDO_KEEPALIVE_PID=$!
+cleanup_all() {
+    kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
+    if [ -n "${BUILD_ROOT:-}" ] && [ -d "${BUILD_ROOT:-}" ]; then
+        rm -rf "$BUILD_ROOT"
+    fi
+}
+trap cleanup_all EXIT
+
+install_missing_apt() {
+    local label="$1"
+    shift
+    local missing=()
+    for pkg in "$@"; do
+        if ! dpkg -s "$pkg" &>/dev/null; then
+            missing+=("$pkg")
+        fi
+    done
+    if [ "${#missing[@]}" -gt 0 ]; then
+        echo "-> $label: installing ${missing[*]}"
+        sudo apt-get update
+        sudo apt-get install -y "${missing[@]}"
+    else
+        echo "-> $label: all already installed"
+    fi
+}
+
+echo "=== Installing Hyprland ecosystem runtime packages ==="
+RUNTIME_PACKAGES=(
+    hyprlock
+    hypridle
+    hyprpaper
+    xdg-desktop-portal-hyprland
+    xdg-desktop-portal-gtk
+    waybar
+    wofi
+    foot
+    sway-notification-center
+    swayosd
+    wl-clipboard
+    socat
+    playerctl
+    ddcutil
+    brightnessctl
+    grim
+    slurp
+    jq
+    libnotify-bin
+    pavucontrol
+    dolphin
+    kio-extras
+    qt6-wayland
+    polkit-kde-agent-1
+    hyprpolkitagent
+    breeze-gtk-theme
+    breeze-icon-theme
+    kde-cli-tools
+    libkf6config-bin
+    sound-theme-freedesktop
+    fonts-font-awesome
+    fonts-firacode
+    fonts-jetbrains-mono
+    network-manager-gnome
+    blueman
+)
+install_missing_apt "hyprland runtime packages" "${RUNTIME_PACKAGES[@]}"
+
+# --- Build Hyprland 0.57+ into /opt/hyprland ---
+echo "=== Checking Hyprland ($HYPRLAND_TAG) ==="
+NEED_BUILD=true
+if ! $FORCE_REBUILD && [ -x "$PREFIX/bin/Hyprland" ]; then
+    INSTALLED_VER="$("$PREFIX/bin/Hyprland" --version 2>/dev/null | head -n1 || true)"
+    if [[ "$INSTALLED_VER" == *"$HYPRLAND_VER"* ]]; then
+        echo "   already installed: $INSTALLED_VER"
+        NEED_BUILD=false
+    fi
+fi
+
+if $NEED_BUILD; then
+    BUILD_PACKAGES=(
+        cmake
+        ninja-build
+        meson
+        pkgconf
+        gcc
+        g++
+        python3
+        git
+        xxd
+        scdoc
+        hwdata
+        libgl1-mesa-dev
+        libgles-dev
+        libegl-dev
+        libgbm-dev
+        glslang-dev
+        glslang-tools
+        libxkbcommon-dev
+        uuid-dev
+        libwayland-dev
+        libwayland-bin
+        libcairo2-dev
+        libpango1.0-dev
+        libpixman-1-dev
+        libdrm-dev
+        libudev-dev
+        libinput-dev
+        libseat-dev
+        libdisplay-info-dev
+        libeis-dev
+        libxcb1-dev
+        libxcb-render0-dev
+        libxcb-xfixes0-dev
+        libxcb-icccm4-dev
+        libxcb-composite0-dev
+        libxcb-res0-dev
+        libxcb-errors-dev
+        libxcb-ewmh-dev
+        libxcb-shm0-dev
+        libxcursor-dev
+        libtomlplusplus-dev
+        libre2-dev
+        libreadline-dev
+        libmuparser-dev
+        liblcms2-dev
+        libglaze-dev
+        liblua5.5-dev
+        libcanberra-dev
+        libudis86-dev
+        libzip-dev
+        librsvg2-dev
+        libjpeg-dev
+        libwebp-dev
+        libjxl-dev
+        libmagic-dev
+        libpng-dev
+        libheif-dev
+        libgif-dev
+        libpugixml-dev
+        libffi-dev
+        libglib2.0-dev
+    )
+    install_missing_apt "hyprland build dependencies" "${BUILD_PACKAGES[@]}"
+
+    sudo mkdir -p "$PREFIX"
+    sudo chown -R "$USER:$(id -gn)" "$PREFIX"
+    mkdir -p "$PREFIX/.stamps"
+    if $FORCE_REBUILD; then
+        rm -f "$PREFIX/.stamps/"*
+    fi
+
+    BUILD_ROOT="$(mktemp -d /tmp/hyprland-build.XXXXXX)"
+
+    export PATH="$PREFIX/bin:$PATH"
+    export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/share/pkgconfig:${PKG_CONFIG_PATH:-}"
+    export LD_LIBRARY_PATH="$PREFIX/lib:${LD_LIBRARY_PATH:-}"
+
+    # Remove --strict from wayland-protocols enum-header generation (wayland-scanner 1.24 DTD vs 1.49 XML)
+    build_meson() {
+        local name="$1" url="$2" tag="$3"
+        shift 3
+        local stamp="$PREFIX/.stamps/${name}-${tag}"
+        if [ -f "$stamp" ]; then
+            echo "-> [build] $name ($tag): cached"
+            return
+        fi
+        echo "-> [build] $name ($tag)"
+        git -c advice.detachedHead=false clone --depth 1 --branch "$tag" "$url" "$BUILD_ROOT/$name"
+        if [ -f "$BUILD_ROOT/$name/include/wayland-protocols/meson.build" ]; then
+            sed -i "/'--strict',/d" "$BUILD_ROOT/$name/include/wayland-protocols/meson.build"
+        fi
+        meson setup "$BUILD_ROOT/$name/build" "$BUILD_ROOT/$name" \
+            --prefix="$PREFIX" \
+            --libdir=lib \
+            --buildtype=release \
+            "$@"
+        ninja -C "$BUILD_ROOT/$name/build" -j"$JOBS" install
+        touch "$stamp"
+    }
+
+    build_cmake() {
+        local name="$1" url="$2" tag="$3"
+        shift 3
+        local stamp="$PREFIX/.stamps/${name}-${tag}"
+        if [ -f "$stamp" ]; then
+            echo "-> [build] $name ($tag): cached"
+            return
+        fi
+        echo "-> [build] $name ($tag)"
+        git -c advice.detachedHead=false clone --depth 1 --branch "$tag" --recursive "$url" "$BUILD_ROOT/$name"
+        if [ "$name" = "Hyprland" ]; then
+            # GCC 15 libstdc++ compatibility for C++23/26 std::ranges::starts_with & std::string::subview
+            python3 - "$BUILD_ROOT/$name" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+mf = root / "src/helpers/MiscFunctions.cpp"
+if mf.exists():
+    txt = mf.read_text()
+    if "#include <algorithm>" not in txt:
+        txt = txt.replace("#include <fstream>\n", "#include <fstream>\n#include <algorithm>\n", 1)
+    txt = txt.replace(
+        "std::ranges::starts_with(str_view, prefixes)",
+        "(std::ranges::mismatch(str_view, prefixes).in2 == std::ranges::end(prefixes))",
+    )
+    mf.write_text(txt)
+s1 = root / "src/ipc/s1/S1.cpp"
+if s1.exists():
+    txt = s1.read_text()
+    txt = txt.replace("request.subview(i, 2)", "std::string_view(request).substr(i, 2)")
+    s1.write_text(txt)
+PY
+        fi
+        cmake -S "$BUILD_ROOT/$name" -B "$BUILD_ROOT/$name/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+            -DCMAKE_INSTALL_LIBDIR=lib \
+            -DCMAKE_PREFIX_PATH="$PREFIX" \
+            -DCMAKE_INSTALL_RPATH="$PREFIX/lib" \
+            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+            -DBUILD_TESTING=OFF \
+            "$@"
+        cmake --build "$BUILD_ROOT/$name/build" -j"$JOBS"
+        cmake --install "$BUILD_ROOT/$name/build"
+        touch "$stamp"
+    }
+
+    build_meson "wayland-protocols"   "https://gitlab.freedesktop.org/wayland/wayland-protocols.git" "$WAYLAND_PROTOCOLS_TAG" -Dtests=false
+    build_cmake "hyprland-protocols"  "https://github.com/hyprwm/hyprland-protocols.git"             "$HYPRLAND_PROTOCOLS_TAG"
+    build_cmake "hyprwayland-scanner" "https://github.com/hyprwm/hyprwayland-scanner.git"            "$HYPRWAYLAND_SCANNER_TAG"
+    build_cmake "hyprutils"           "https://github.com/hyprwm/hyprutils.git"                      "$HYPRUTILS_TAG"
+    build_cmake "hyprlang"            "https://github.com/hyprwm/hyprlang.git"                       "$HYPRLANG_TAG"
+    build_cmake "hyprcursor"          "https://github.com/hyprwm/hyprcursor.git"                     "$HYPRCURSOR_TAG"
+    build_cmake "hyprgraphics"        "https://github.com/hyprwm/hyprgraphics.git"                   "$HYPRGRAPHICS_TAG"
+    build_cmake "hyprwire"            "https://github.com/hyprwm/hyprwire.git"                       "$HYPRWIRE_TAG"
+    build_cmake "aquamarine"          "https://github.com/hyprwm/aquamarine.git"                     "$AQUAMARINE_TAG"
+    build_cmake "Hyprland"            "https://github.com/hyprwm/Hyprland.git"                       "$HYPRLAND_TAG" -DNO_TESTS=ON
+fi
+
+if [ -d "$PREFIX" ]; then
+    sudo chown -R root:root "$PREFIX"
+fi
+
+# Ensure binaries & Wayland session are linked into standard system locations
+echo "-> linking Hyprland binaries & Wayland session"
+for bin in Hyprland hyprland hyprctl hyprpm start-hyprland hyprcursor-util; do
+    if [ -e "$PREFIX/bin/$bin" ]; then
+        sudo ln -sf "$PREFIX/bin/$bin" "/usr/local/bin/$bin"
+    fi
+done
+
+if [ -f "$PREFIX/share/wayland-sessions/hyprland.desktop" ]; then
+    sudo mkdir -p /usr/share/wayland-sessions
+    sudo cp -f "$PREFIX/share/wayland-sessions/hyprland.desktop" /usr/share/wayland-sessions/hyprland.desktop
+fi
+
+if [ -f "$PREFIX/share/xdg-desktop-portal/hyprland-portals.conf" ]; then
+    sudo mkdir -p /usr/share/xdg-desktop-portal
+    sudo cp -f "$PREFIX/share/xdg-desktop-portal/hyprland-portals.conf" /usr/share/xdg-desktop-portal/hyprland-portals.conf
+fi
+
+# --- hyprshot ---
+echo "-> hyprshot"
+if command -v hyprshot &>/dev/null; then
+    echo "   already installed"
+else
+    curl -fsSL "https://raw.githubusercontent.com/Gustash/Hyprshot/main/hyprshot" -o /tmp/hyprshot
+    sudo install -m 0755 /tmp/hyprshot /usr/local/bin/hyprshot
+    rm -f /tmp/hyprshot
+fi
+
+# --- hyprcwd ---
+echo "-> hyprcwd"
+if command -v hyprcwd &>/dev/null; then
+    echo "   already installed"
+else
+    curl -fsSL "https://raw.githubusercontent.com/vilari-mickopf/hyprcwd/master/hyprcwd" -o /tmp/hyprcwd
+    sudo install -m 0755 /tmp/hyprcwd /usr/local/bin/hyprcwd
+    rm -f /tmp/hyprcwd
+fi
+
+# --- darkman ---
+echo "-> darkman"
+if command -v darkman &>/dev/null; then
+    echo "   already installed: $(darkman --version 2>/dev/null || echo ok)"
+else
+    install_missing_apt "darkman build deps" golang-go scdoc make
+    DARKMAN_TMP="$(mktemp -d /tmp/darkman.XXXXXX)"
+    git -c advice.detachedHead=false clone --depth 1 --branch "$DARKMAN_TAG" "https://gitlab.com/WhyNotHugo/darkman.git" "$DARKMAN_TMP"
+    make -C "$DARKMAN_TMP"
+    sudo make -C "$DARKMAN_TMP" install PREFIX=/usr
+    rm -rf "$DARKMAN_TMP"
+fi
+if systemctl --user show-environment &>/dev/null && systemctl --user list-unit-files darkman.service &>/dev/null; then
+    systemctl --user daemon-reload || true
+    systemctl --user enable --now darkman.service 2>/dev/null || true
+fi
+
+# --- Catppuccin Mocha Dark cursors ---
+echo "-> catppuccin-mocha-dark-cursors"
+CURSOR_DIR="$HOME/.local/share/icons/catppuccin-mocha-dark-cursors"
+if [ -d "$CURSOR_DIR" ]; then
+    echo "   already installed"
+else
+    mkdir -p "$HOME/.local/share/icons" "$HOME/.icons"
+    CURSOR_URL=$(curl -s https://api.github.com/repos/catppuccin/cursors/releases/latest | grep -oP '"browser_download_url":\s*"\K[^"]*catppuccin-mocha-dark-cursors\.zip')
+    curl -fsSL "$CURSOR_URL" -o /tmp/catppuccin-cursors.zip
+    unzip -oq /tmp/catppuccin-cursors.zip -d "$HOME/.local/share/icons"
+    rm -f /tmp/catppuccin-cursors.zip
+    ln -sfn "$CURSOR_DIR" "$HOME/.icons/catppuccin-mocha-dark-cursors"
+fi
+
+# --- Hardware permissions & background services (backlight + swayosd) ---
+echo "-> configuring hardware groups & swayosd backend"
+for grp in video input; do
+    if getent group "$grp" >/dev/null && ! id -nG "$USER" | grep -qw "$grp"; then
+        sudo usermod -aG "$grp" "$USER"
+        echo "   added $USER to group '$grp' (re-login required to take effect)"
+    fi
+done
+
+if systemctl list-unit-files swayosd-libinput-backend.service &>/dev/null; then
+    sudo systemctl enable --now swayosd-libinput-backend.service || true
+fi

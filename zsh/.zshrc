@@ -24,7 +24,11 @@ source <(fzf --zsh)
 alias k="kubectl"
 alias task="go-task"
 alias cl="clear"
-alias i="sudo pacman -S"
+if command -v pacman &>/dev/null; then
+  alias i="sudo pacman -S"
+else
+  alias i="sudo apt install"
+fi
 alias m="make"
 alias n="nvim"
 alias v="vim"
@@ -85,6 +89,6 @@ gpg-connect-agent updatestartuptty /bye >/dev/null
 EDITOR=nvim
 
 # Work configs
-source ~/.zshrc_work
+[[ -f ~/.zshrc_work ]] && source ~/.zshrc_work
 
 

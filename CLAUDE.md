@@ -18,6 +18,9 @@ bash _scripts/stow.sh
 # OS-specific install only
 bash _scripts/arch/install.sh
 bash _scripts/ubuntu/install.sh
+
+# Ubuntu Hyprland 0.57+ (Lua config) + desktop ecosystem only
+bash _scripts/ubuntu/install_hyprland.sh
 ```
 
 ## Architecture
@@ -25,7 +28,8 @@ bash _scripts/ubuntu/install.sh
 - **`init.sh`** — Entry point. Detects OS via `/etc/os-release`, runs the matching `_scripts/<os>/install.sh` and `setup_zsh.sh`, then runs `stow.sh`.
 - **`_scripts/stow.sh`** — Iterates over a hardcoded `PACKAGES` array, checks if symlinks are already correct, and runs `stow -R` only when needed.
 - **`_scripts/arch/install.sh`** — Single `yay -S` call for all packages.
-- **`_scripts/ubuntu/install.sh`** — Per-tool sections with idempotent `command -v` checks and architecture detection (`amd64`/`arm64`). Tools come from apt, GitHub releases, curl installers, or snap.
+- **`_scripts/ubuntu/install.sh`** — Per-tool sections with idempotent `command -v` checks and architecture detection (`amd64`/`arm64`). Tools come from apt, GitHub releases, curl installers, or snap. Calls `install_hyprland.sh` for the desktop environment.
+- **`_scripts/ubuntu/install_hyprland.sh`** — Builds Hyprland 0.57+ (with native Lua config support) and its `hypr*` libraries into `/opt/hyprland`, registers the Wayland session, and installs all Hyprland companion packages (`hyprlock`, `hypridle`, `hyprpaper`, `swaync`, `swayosd`, `darkman`, `hyprshot`, `hyprcwd`, Catppuccin cursors, Dolphin, Breeze themes).
 
 ## Adding a New Tool
 
