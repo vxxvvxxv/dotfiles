@@ -24,6 +24,13 @@ local is_laptop = file_exists("/sys/class/backlight/dp_aux_backlight")
 	or file_exists("/sys/class/power_supply/qcom-battmgr-bat")
 	or file_exists("/sys/class/power_supply/BAT0")
 
+-- Загрузка плагина Hyprspace (Mission Control обзор всех воркспейсов)
+local home_dir = (os and os.getenv and os.getenv("HOME")) or ""
+local hyprspace_so = home_dir .. "/.local/share/hypr/plugins/Hyprspace.so"
+if file_exists(hyprspace_so) and hl.plugin and hl.plugin.load then
+	pcall(hl.plugin.load, hyprspace_so)
+end
+
 ------------------
 ---- MONITORS ----
 ------------------
@@ -119,6 +126,11 @@ hl.on("hyprland.start", function()
 	-- Swayosd
 	hl.exec_cmd("swayosd-server")
 	hl.exec_cmd("~/.config/hypr/layout-osd.sh")
+
+	-- Автосборка Hyprspace (например, после обновления Hyprland на Arch)
+	if not (hl.plugin and hl.plugin.overview) then
+		hl.exec_cmd("~/.config/hypr/build-hyprspace.sh --auto")
+	end
 
 	hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP QT_QPA_PLATFORMTHEME")
 end)
@@ -280,8 +292,53 @@ hl.config({
 	},
 })
 
--- Жест переключения воркспейсов 3 пальцами на тачпаде
+-- Жесты переключения воркспейсов 3 и 4 пальцами на тачпаде
 hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
+hl.gesture({ fingers = 4, direction = "horizontal", action = "workspace" })
+
+-- Настройка Hyprspace (Mission Control в стиле Catppuccin Mocha)
+if hl.plugin and hl.plugin.overview then
+	hl.config({
+		plugin = {
+			overview = {
+				panelColor = "rgba(" .. mocha.mantleAlpha .. "dd)",
+				panelBorderColor = "rgba(" .. mocha.mauveAlpha .. "ee)",
+				workspaceActiveBackground = "rgba(" .. mocha.surface0Alpha .. "cc)",
+				workspaceInactiveBackground = "rgba(" .. mocha.crustAlpha .. "aa)",
+				workspaceActiveBorder = "rgba(" .. mocha.mauveAlpha .. "ee)",
+				workspaceInactiveBorder = "rgba(" .. mocha.overlay0Alpha .. "88)",
+				panelHeight = 220,
+				panelBorderWidth = 2,
+				workspaceMargin = 12,
+				workspaceBorderSize = 2,
+				centerAligned = true,
+				autoDrag = true,
+				autoScroll = true,
+				exitOnClick = true,
+				switchOnDrop = true,
+				exitOnSwitch = true,
+				disableGestures = true, -- используем нативные жесты Hyprland для 3 и 4 пальцев
+			},
+		},
+	})
+end
+
+-- Свайп 3 и 4 пальцами вверх/вниз — открыть/закрыть обзор всех воркспейсов (как в macOS Mission Control)
+local function overview_open()
+	if hl.plugin and hl.plugin.overview then
+		hl.plugin.overview.open()
+	end
+end
+local function overview_close()
+	if hl.plugin and hl.plugin.overview then
+		hl.plugin.overview.close()
+	end
+end
+
+hl.gesture({ fingers = 3, direction = "up", action = overview_open })
+hl.gesture({ fingers = 4, direction = "up", action = overview_open })
+hl.gesture({ fingers = 3, direction = "down", action = overview_close })
+hl.gesture({ fingers = 4, direction = "down", action = overview_close })
 
 ---------------------
 ---- KEYBINDINGS ----
@@ -296,6 +353,17 @@ hl.bind(
 	mainMod .. " + slash",
 	hl.dsp.exec_cmd("~/.config/hypr/keybinds.py"),
 	{ desc = "Показать список горячих клавиш" }
+)
+
+-- Обзор всех воркспейсов (Mission Control / Hyprspace)
+hl.bind(
+	mainMod .. " + TAB",
+	function()
+		if hl.plugin and hl.plugin.overview then
+			hl.plugin.overview.toggle()
+		end
+	end,
+	{ desc = "Обзор всех воркспейсов (Mission Control)" }
 )
 
 -- Основные приложения и действия

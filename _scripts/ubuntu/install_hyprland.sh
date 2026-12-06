@@ -31,9 +31,12 @@ HYPRCURSOR_TAG="${HYPRCURSOR_TAG:-v0.1.14}"
 HYPRGRAPHICS_TAG="${HYPRGRAPHICS_TAG:-v0.8.0}"
 HYPRWIRE_TAG="${HYPRWIRE_TAG:-v0.3.1}"
 AQUAMARINE_TAG="${AQUAMARINE_TAG:-v0.16.0}"
+HYPRTOOLKIT_TAG="${HYPRTOOLKIT_TAG:-v0.7.0}"
+HYPRLAND_GUIUTILS_TAG="${HYPRLAND_GUIUTILS_TAG:-v0.2.2}"
 HYPRLAND_TAG="${HYPRLAND_TAG:-v0.57.2}"
 HYPRLAND_VER="${HYPRLAND_TAG#v}"
 DARKMAN_TAG="${DARKMAN_TAG:-v2.3.1}"
+FOOT_TAG="${FOOT_TAG:-1.26.1}"
 
 # Authenticate sudo upfront once and keep the credential alive during compilation
 sudo -v
@@ -105,13 +108,13 @@ RUNTIME_PACKAGES=(
 )
 install_missing_apt "hyprland runtime packages" "${RUNTIME_PACKAGES[@]}"
 
-# --- Build Hyprland 0.57+ into /opt/hyprland ---
-echo "=== Checking Hyprland ($HYPRLAND_TAG) ==="
+# --- Build Hyprland 0.57+ & hyprland-guiutils into /opt/hyprland ---
+echo "=== Checking Hyprland ($HYPRLAND_TAG) & hyprland-guiutils ($HYPRLAND_GUIUTILS_TAG) ==="
 NEED_BUILD=true
-if ! $FORCE_REBUILD && [ -x "$PREFIX/bin/Hyprland" ]; then
+if ! $FORCE_REBUILD && [ -x "$PREFIX/bin/Hyprland" ] && [ -x "$PREFIX/bin/hyprland-dialog" ]; then
     INSTALLED_VER="$("$PREFIX/bin/Hyprland" --version 2>/dev/null | head -n1 || true)"
     if [[ "$INSTALLED_VER" == *"$HYPRLAND_VER"* ]]; then
-        echo "   already installed: $INSTALLED_VER"
+        echo "   already installed: $INSTALLED_VER (+ hyprland-guiutils)"
         NEED_BUILD=false
     fi
 fi
@@ -179,6 +182,9 @@ if $NEED_BUILD; then
         libpugixml-dev
         libffi-dev
         libglib2.0-dev
+        libiniparser-dev
+        libabsl-dev
+        libfontconfig-dev
     )
     install_missing_apt "hyprland build dependencies" "${BUILD_PACKAGES[@]}"
 
@@ -250,6 +256,23 @@ if s1.exists():
     s1.write_text(txt)
 PY
         fi
+        if [ "$name" = "hyprtoolkit" ]; then
+            # Ubuntu packages libiniparser without a pkg-config .pc file + GCC 15 optional<Vector2D>::value_or fix
+            python3 - "$BUILD_ROOT/$name" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+cm = root / "CMakeLists.txt"
+if cm.exists():
+    txt = cm.read_text()
+    txt = txt.replace("\n    iniparser\n", "\n")
+    txt = txt.replace("PkgConfig::deps)", "PkgConfig::deps iniparser)\ntarget_include_directories(hyprtoolkit PRIVATE /usr/include/iniparser)")
+    cm.write_text(txt)
+for rel in ("src/element/columnLayout/ColumnLayout.cpp", "src/element/rowLayout/RowLayout.cpp"):
+    f = root / rel
+    if f.exists():
+        f.write_text(f.read_text().replace(".value_or({ 0, 0 })", ".value_or(Hyprutils::Math::Vector2D{ 0, 0 })"))
+PY
+        fi
         cmake -S "$BUILD_ROOT/$name" -B "$BUILD_ROOT/$name/build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$PREFIX" \
@@ -273,6 +296,8 @@ PY
     build_cmake "hyprgraphics"        "https://github.com/hyprwm/hyprgraphics.git"                   "$HYPRGRAPHICS_TAG"
     build_cmake "hyprwire"            "https://github.com/hyprwm/hyprwire.git"                       "$HYPRWIRE_TAG"
     build_cmake "aquamarine"          "https://github.com/hyprwm/aquamarine.git"                     "$AQUAMARINE_TAG"
+    build_cmake "hyprtoolkit"         "https://github.com/hyprwm/hyprtoolkit.git"                    "$HYPRTOOLKIT_TAG"
+    build_cmake "hyprland-guiutils"   "https://github.com/hyprwm/hyprland-guiutils.git"              "$HYPRLAND_GUIUTILS_TAG"
     build_cmake "Hyprland"            "https://github.com/hyprwm/Hyprland.git"                       "$HYPRLAND_TAG" -DNO_TESTS=ON
 fi
 
@@ -282,10 +307,13 @@ fi
 
 # Ensure binaries & Wayland session are linked into standard system locations
 echo "-> linking Hyprland binaries & Wayland session"
-for bin in Hyprland hyprland hyprctl hyprpm start-hyprland hyprcursor-util; do
-    if [ -e "$PREFIX/bin/$bin" ]; then
-        sudo ln -sf "$PREFIX/bin/$bin" "/usr/local/bin/$bin"
-    fi
+for bin_path in "$PREFIX"/bin/*; do
+    bin="$(basename "$bin_path")"
+    case "$bin" in
+        Hyprland|hyprland|hyprctl|hyprpm|start-hyprland|hyprcursor-util|hyprland-*)
+            sudo ln -sf "$bin_path" "/usr/local/bin/$bin"
+            ;;
+    esac
 done
 
 if [ -f "$PREFIX/share/wayland-sessions/hyprland.desktop" ]; then
@@ -296,6 +324,31 @@ fi
 if [ -f "$PREFIX/share/xdg-desktop-portal/hyprland-portals.conf" ]; then
     sudo mkdir -p /usr/share/xdg-desktop-portal
     sudo cp -f "$PREFIX/share/xdg-desktop-portal/hyprland-portals.conf" /usr/share/xdg-desktop-portal/hyprland-portals.conf
+fi
+
+# --- foot 1.26+ (Ubuntu 26.04 ships 1.25.0 which lacks [colors-dark] support) ---
+echo "-> foot (>= 1.26 for [colors-dark])"
+FOOT_CUR_VER="$(foot --version 2>/dev/null | grep -oP 'foot version:\s*\K[0-9]+\.[0-9]+(\.[0-9]+)?' || echo 0.0.0)"
+if dpkg --compare-versions "$FOOT_CUR_VER" ge "1.26.0"; then
+    echo "   already installed: foot $FOOT_CUR_VER"
+else
+    install_missing_apt "foot build deps" \
+        meson ninja-build pkgconf scdoc \
+        libpixman-1-dev libwayland-dev wayland-protocols \
+        libxkbcommon-dev libfontconfig-dev libutf8proc-dev \
+        libtllist-dev libfcft-dev
+    FOOT_TMP="$(mktemp -d /tmp/foot.XXXXXX)"
+    git -c advice.detachedHead=false clone --depth 1 --branch "$FOOT_TAG" "https://codeberg.org/dnkl/foot.git" "$FOOT_TMP"
+    env -u PKG_CONFIG_PATH meson setup "$FOOT_TMP/build" "$FOOT_TMP" \
+        --prefix=/usr/local \
+        --buildtype=release \
+        -Dtests=false \
+        -Dterminfo=disabled \
+        -Ddocs=disabled
+    ninja -C "$FOOT_TMP/build" -j"$JOBS"
+    sudo ninja -C "$FOOT_TMP/build" install
+    rm -rf "$FOOT_TMP"
+    hash -r
 fi
 
 # --- hyprshot ---
@@ -361,3 +414,8 @@ done
 if systemctl list-unit-files swayosd-libinput-backend.service &>/dev/null; then
     sudo systemctl enable --now swayosd-libinput-backend.service || true
 fi
+
+# --- Hyprspace plugin (macOS Mission Control workspace overview) ---
+echo "-> Hyprspace plugin"
+SCRIPT_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+bash "$SCRIPT_SELF_DIR/../../hyprland/.config/hypr/build-hyprspace.sh"

@@ -58,7 +58,14 @@ yay -S hyprland \
   playerctl \
   polkit-kde-agent \
   xdg-desktop-portal-hyprland \
-  xdg-desktop-portal-gtk
+  xdg-desktop-portal-gtk \
+  cmake \
+  meson \
+  cpio
+
+# Hyprspace plugin (macOS Mission Control workspace overview)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+bash "$SCRIPT_DIR/../../hyprland/.config/hypr/build-hyprspace.sh"
 
 # work
 yay -S aws-cli-v2 \
