@@ -22,7 +22,7 @@ PACKAGES=(
   swayosd
   switch-theme
   waybar
-  wofi
+  # wofi style.css is symlinked directly by hyprtheme -> ~/.local/state/hyprtheme/current/wofi.css
   zsh
 )
 

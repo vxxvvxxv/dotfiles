@@ -1121,6 +1121,33 @@ return {{
 """
 
 
+def ensure_wofi_style_link() -> None:
+    """Link ~/.config/wofi/style.css directly to CURRENT_DIR/wofi.css.
+
+    Wofi loads CSS via gtk_css_provider_load_from_data() (not load_from_path),
+    so relative @import statements inside style.css resolve against $PWD and fail.
+    """
+    wofi_css_path = CURRENT_DIR / "wofi.css"
+    wofi_dir = HOME / ".config" / "wofi"
+    user_wofi_css = wofi_dir / "style.css"
+    try:
+        if wofi_dir.is_symlink():
+            wofi_dir.unlink()
+        wofi_dir.mkdir(parents=True, exist_ok=True)
+        if user_wofi_css.is_symlink() and user_wofi_css.resolve() == wofi_css_path.resolve():
+            return
+        if (
+            not user_wofi_css.exists()
+            or user_wofi_css.is_symlink()
+            or "@import" in user_wofi_css.read_text(encoding="utf-8", errors="ignore")
+        ):
+            if user_wofi_css.exists() or user_wofi_css.is_symlink():
+                user_wofi_css.unlink()
+            user_wofi_css.symlink_to(wofi_css_path)
+    except Exception:
+        pass
+
+
 def apply_theme(theme_id: str, mode_override: str | None = None, reload_apps: bool = True) -> None:
     parent = load_theme_by_id(theme_id)
     raw_theme, mode = resolve_effective_theme(parent, mode_override=mode_override)
@@ -1135,6 +1162,7 @@ def apply_theme(theme_id: str, mode_override: str | None = None, reload_apps: bo
     write_atomic(CURRENT_DIR / "waybar.css", wb_css)
     write_atomic(CURRENT_DIR / "waybar-theme.jsonc", wb_jsonc)
     write_atomic(CURRENT_DIR / "wofi.css", generate_wofi_css(theme))
+    ensure_wofi_style_link()
     swaync_css, swayosd_css = generate_swaync_swayosd_css(theme)
     write_atomic(CURRENT_DIR / "swaync.css", swaync_css)
     write_atomic(CURRENT_DIR / "swayosd.css", swayosd_css)
@@ -1375,8 +1403,10 @@ def main() -> None:
         st = get_current_state()
         if not (CURRENT_DIR / "hypr.lua").is_file():
             apply_theme(st.get("id", DEFAULT_THEME_ID), reload_apps=False)
-        elif not args.quiet:
-            print(f"Активна тема: {st.get('id', DEFAULT_THEME_ID)}")
+        else:
+            ensure_wofi_style_link()
+            if not args.quiet:
+                print(f"Активна тема: {st.get('id', DEFAULT_THEME_ID)}")
     elif cmd == "restore":
         st = get_current_state()
         if not (CURRENT_DIR / "hypr.lua").is_file():

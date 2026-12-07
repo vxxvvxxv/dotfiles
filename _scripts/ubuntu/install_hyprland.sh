@@ -438,4 +438,8 @@ fi
 # --- Hyprspace plugin (macOS Mission Control workspace overview) ---
 echo "-> Hyprspace plugin"
 SCRIPT_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-bash "$SCRIPT_SELF_DIR/../../hyprland/.config/hypr/build-hyprspace.sh"
+if $FORCE_REBUILD; then
+    bash "$SCRIPT_SELF_DIR/../../hyprland/.config/hypr/build-hyprspace.sh" --rebuild
+else
+    bash "$SCRIPT_SELF_DIR/../../hyprland/.config/hypr/build-hyprspace.sh"
+fi

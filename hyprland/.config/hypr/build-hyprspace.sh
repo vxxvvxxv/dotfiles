@@ -8,9 +8,13 @@ set -euo pipefail
 # ==============================================================================
 
 AUTO_MODE=false
-if [[ "${1:-}" == "--auto" ]]; then
-    AUTO_MODE=true
-fi
+FORCE_REBUILD=false
+for arg in "$@"; do
+    case "$arg" in
+        --auto)            AUTO_MODE=true ;;
+        --rebuild|--force) FORCE_REBUILD=true ;;
+    esac
+done
 
 PLUGIN_DIR="$HOME/.local/share/hypr/plugins"
 PLUGIN_SO="$PLUGIN_DIR/Hyprspace.so"
@@ -32,7 +36,8 @@ fi
 HYPR_VER="$(pkg-config --modversion hyprland)"
 STAMP_FILE="$PLUGIN_DIR/.hyprspace-built-for-${HYPR_VER}"
 
-if ! $AUTO_MODE || [ ! -f "$PLUGIN_SO" ] || [ ! -f "$STAMP_FILE" ]; then
+BUILT=false
+if $FORCE_REBUILD || [ ! -f "$PLUGIN_SO" ] || [ ! -f "$STAMP_FILE" ]; then
     echo "-> Building Hyprspace.so for Hyprland ${HYPR_VER}..."
     mkdir -p "$PLUGIN_DIR"
 
@@ -62,10 +67,13 @@ if ! $AUTO_MODE || [ ! -f "$PLUGIN_SO" ] || [ ! -f "$STAMP_FILE" ]; then
     mv -f "${PLUGIN_SO}.new" "$PLUGIN_SO"
     rm -f "$PLUGIN_DIR"/.hyprspace-built-for-*
     touch "$STAMP_FILE"
+    BUILT=true
     echo "   installed: $PLUGIN_SO"
+else
+    echo "   already built for Hyprland ${HYPR_VER}: $PLUGIN_SO"
 fi
 
-if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null 2>&1; then
+if ($BUILT || $AUTO_MODE) && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null 2>&1; then
     hyprctl plugin unload "$PLUGIN_SO" >/dev/null 2>&1 || true
     hyprctl plugin load "$PLUGIN_SO" >/dev/null 2>&1 || true
     if $AUTO_MODE; then
