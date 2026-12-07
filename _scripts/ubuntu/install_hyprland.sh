@@ -105,6 +105,11 @@ RUNTIME_PACKAGES=(
     fonts-jetbrains-mono
     network-manager-gnome
     blueman
+    python3-gi
+    python3-gi-cairo
+    python3-cairo
+    gir1.2-gtk-4.0
+    gir1.2-adw-1
 )
 install_missing_apt "hyprland runtime packages" "${RUNTIME_PACKAGES[@]}"
 
@@ -401,6 +406,21 @@ else
     rm -f /tmp/catppuccin-cursors.zip
     ln -sfn "$CURSOR_DIR" "$HOME/.icons/catppuccin-mocha-dark-cursors"
 fi
+
+# --- Bibata Modern Ice & Amber cursors (for Glass, Brutalist & Sci-Fi HUD themes) ---
+for bibata in Bibata-Modern-Ice Bibata-Modern-Amber; do
+    echo "-> $bibata"
+    BIBATA_DIR="$HOME/.local/share/icons/$bibata"
+    if [ -d "$BIBATA_DIR" ]; then
+        echo "   already installed"
+    else
+        mkdir -p "$HOME/.local/share/icons" "$HOME/.icons"
+        curl -fsSL "https://github.com/ful1e5/Bibata_Cursor/releases/latest/download/${bibata}.tar.xz" -o "/tmp/${bibata}.tar.xz"
+        tar xf "/tmp/${bibata}.tar.xz" -C "$HOME/.local/share/icons"
+        rm -f "/tmp/${bibata}.tar.xz"
+        ln -sfn "$BIBATA_DIR" "$HOME/.icons/$bibata"
+    fi
+done
 
 # --- Hardware permissions & background services (backlight + swayosd) ---
 echo "-> configuring hardware groups & swayosd backend"

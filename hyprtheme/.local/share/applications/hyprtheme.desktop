@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Hyprtheme — Темы оформления
+GenericName=Theme Switcher
+Comment=Переключение тем оформления, анимаций и стилей Hyprland
+Exec=hyprtheme-gui
+Icon=preferences-desktop-theme
+Terminal=false
+Type=Application
+Categories=Settings;DesktopSettings;GTK;
+StartupWMClass=com.vxxvvxxv.hyprtheme
+Keywords=theme;hyprland;waybar;color;style;тема;оформление;

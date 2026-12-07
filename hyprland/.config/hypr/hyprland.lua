@@ -24,8 +24,18 @@ local is_laptop = file_exists("/sys/class/backlight/dp_aux_backlight")
 	or file_exists("/sys/class/power_supply/qcom-battmgr-bat")
 	or file_exists("/sys/class/power_supply/BAT0")
 
--- Загрузка плагина Hyprspace (Mission Control обзор всех воркспейсов)
+-- Загрузка активной темы из hyprtheme (~/.local/state/hyprtheme/current/hypr.lua) с безопасным fallback на mocha
 local home_dir = (os and os.getenv and os.getenv("HOME")) or ""
+local theme = nil
+local theme_lua_path = home_dir .. "/.local/state/hyprtheme/current/hypr.lua"
+if file_exists(theme_lua_path) then
+	local ok, loaded = pcall(dofile, theme_lua_path)
+	if ok and type(loaded) == "table" then
+		theme = loaded
+	end
+end
+
+-- Загрузка плагина Hyprspace (Mission Control обзор всех воркспейсов)
 local hyprspace_so = home_dir .. "/.local/share/hypr/plugins/Hyprspace.so"
 if file_exists(hyprspace_so) and hl.plugin and hl.plugin.load then
 	pcall(hl.plugin.load, hyprspace_so)
@@ -105,13 +115,16 @@ local menu = "wofi --show drun"
 -- https://wiki.hypr.land/Configuring/Basics/Autostart/
 -- (аналог exec-once; выполняется один раз при старте)
 hl.on("hyprland.start", function()
-	hl.exec_cmd("hyprctl setcursor catppuccin-mocha-dark-cursors 24")
+	local cur_name = (theme and theme.cursor_theme) or "catppuccin-mocha-dark-cursors"
+	local cur_size = tostring((theme and theme.cursor_size) or 24)
+	hl.exec_cmd("hyprctl setcursor " .. cur_name .. " " .. cur_size)
 	hl.exec_cmd(
 		'for p in /usr/lib/polkit-kde-authentication-agent-1 /usr/lib/*/libexec/polkit-kde-authentication-agent-1 /usr/libexec/polkit-kde-authentication-agent-1; do [ -x "$p" ] && exec "$p"; done'
 	)
 
 	hl.exec_cmd("waybar")
 	hl.exec_cmd("hyprpaper")
+	hl.exec_cmd("sleep 0.6 && ~/.local/bin/hyprtheme restore")
 	hl.exec_cmd("swaync")
 	hl.exec_cmd("hypridle")
 	hl.exec_cmd("command -v dropbox >/dev/null && dropbox")
@@ -119,7 +132,6 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd("command -v corectrl >/dev/null && corectrl")
 
 	if is_laptop then
-		hl.exec_cmd("command -v nm-applet >/dev/null && nm-applet --indicator")
 		hl.exec_cmd("command -v blueman-applet >/dev/null && blueman-applet")
 	end
 
@@ -166,50 +178,56 @@ hl.env("QT_QPA_PLATFORMTHEME", "kde")
 -----------------------
 
 -- https://wiki.hypr.land/Configuring/Basics/Variables/
+local tg = (theme and theme.general) or {}
+local td = (theme and theme.decoration) or {}
+local tb = td.blur or {}
+local ts = td.shadow or {}
+
 hl.config({
 	general = {
-		gaps_in = 5,
-		gaps_out = 20,
+		gaps_in = (is_laptop and tg.gaps_in_laptop) or tg.gaps_in or 5,
+		gaps_out = (is_laptop and tg.gaps_out_laptop) or tg.gaps_out or 20,
 
-		border_size = 2,
+		border_size = tg.border_size or 2,
 
 		col = {
-			active_border = {
+			active_border = tg.active_border or {
 				colors = { "rgba(" .. mocha.mauveAlpha .. "ee)", "rgba(" .. mocha.blueAlpha .. "ee)" },
 				angle = 45,
 			},
-			inactive_border = "rgba(" .. mocha.overlay0Alpha .. "aa)",
+			inactive_border = tg.inactive_border or ("rgba(" .. mocha.overlay0Alpha .. "aa)"),
 		},
 
-		-- Изменение размера окон перетаскиванием границ и промежутков
-		resize_on_border = false,
-
-		-- Перед включением см. https://wiki.hypr.land/Configuring/Advanced-and-Cool/Tearing/
+		resize_on_border = tg.resize_on_border or false,
 		allow_tearing = false,
-
 		layout = "dwindle",
 	},
 
 	decoration = {
-		rounding = 10,
-		rounding_power = 2,
+		rounding = (td.rounding ~= nil and td.rounding) or 10,
+		rounding_power = td.rounding_power or 2,
 
-		-- Прозрачность активных и неактивных окон
-		active_opacity = 1.0,
-		inactive_opacity = 1.0,
+		active_opacity = td.active_opacity or 1.0,
+		inactive_opacity = td.inactive_opacity or 1.0,
+		dim_inactive = td.dim_inactive or false,
+		dim_strength = td.dim_strength or 0.05,
 
 		shadow = {
-			enabled = true,
-			range = 4,
-			render_power = 3,
-			color = "rgba(" .. mocha.crustAlpha .. "ee)",
+			enabled = (ts.enabled ~= nil and ts.enabled) or true,
+			range = ts.range or 4,
+			render_power = ts.render_power or 3,
+			color = ts.color or ("rgba(" .. mocha.crustAlpha .. "ee)"),
+			color_inactive = ts.color_inactive or ts.color or ("rgba(" .. mocha.crustAlpha .. "aa)"),
 		},
 
 		blur = {
-			enabled = true,
-			size = 3,
-			passes = 1,
-			vibrancy = 0.1696,
+			enabled = (tb.enabled ~= nil and tb.enabled) or true,
+			size = tb.size or 3,
+			passes = (is_laptop and tb.passes_laptop) or tb.passes or 1,
+			vibrancy = tb.vibrancy or 0.1696,
+			noise = tb.noise or 0.0,
+			contrast = tb.contrast or 1.0,
+			brightness = tb.brightness or 1.0,
 		},
 	},
 
@@ -218,29 +236,62 @@ hl.config({
 	},
 })
 
--- Анимации по умолчанию: https://wiki.hypr.land/Configuring/Advanced-and-Cool/Animations/
-hl.curve("easeOutQuint", { type = "bezier", points = { { 0.23, 1 }, { 0.32, 1 } } })
-hl.curve("easeInOutCubic", { type = "bezier", points = { { 0.65, 0.05 }, { 0.36, 1 } } })
-hl.curve("linear", { type = "bezier", points = { { 0, 0 }, { 1, 1 } } })
-hl.curve("almostLinear", { type = "bezier", points = { { 0.5, 0.5 }, { 0.75, 1.0 } } })
-hl.curve("quick", { type = "bezier", points = { { 0.15, 0 }, { 0.1, 1 } } })
+-- Анимации (берутся из активного профиля hyprtheme или fallback по умолчанию)
+if theme and theme.curves and theme.animations then
+	hl.curve("linear", { type = "bezier", points = { { 0, 0 }, { 1, 1 } } })
+	for _, c in ipairs(theme.curves) do
+		hl.curve(c.name, { type = "bezier", points = c.points })
+	end
+	local a = theme.animations
+	hl.animation({ leaf = "global", enabled = true, speed = a.global.speed, bezier = a.global.bezier })
+	hl.animation({ leaf = "border", enabled = true, speed = a.border.speed, bezier = a.border.bezier })
+	if a.borderangle and a.borderangle.enabled then
+		hl.animation({
+			leaf = "borderangle",
+			enabled = true,
+			speed = is_laptop and a.borderangle.speed_laptop or a.borderangle.speed_desktop,
+			bezier = is_laptop and a.border.bezier or "linear",
+			style = is_laptop and "once" or "loop",
+		})
+	else
+		hl.animation({ leaf = "borderangle", enabled = false })
+	end
+	hl.animation({ leaf = "windows", enabled = true, speed = a.windows.speed, bezier = a.windows.bezier, style = a.windows.style })
+	hl.animation({ leaf = "windowsIn", enabled = true, speed = a.windowsIn.speed, bezier = a.windowsIn.bezier, style = a.windowsIn.style })
+	hl.animation({ leaf = "windowsOut", enabled = true, speed = a.windowsOut.speed, bezier = a.windowsOut.bezier, style = a.windowsOut.style })
+	hl.animation({ leaf = "fade", enabled = true, speed = a.fade.speed, bezier = a.fade.bezier })
+	hl.animation({ leaf = "fadeIn", enabled = true, speed = a.fade.speed, bezier = a.fade.bezier })
+	hl.animation({ leaf = "fadeOut", enabled = true, speed = a.fade.speed, bezier = a.fade.bezier })
+	hl.animation({ leaf = "layers", enabled = true, speed = a.layersIn.speed, bezier = a.layersIn.bezier })
+	hl.animation({ leaf = "layersIn", enabled = true, speed = a.layersIn.speed, bezier = a.layersIn.bezier, style = a.layersIn.style })
+	hl.animation({ leaf = "layersOut", enabled = true, speed = a.layersOut.speed, bezier = a.layersOut.bezier, style = a.layersOut.style })
+	hl.animation({ leaf = "workspaces", enabled = true, speed = a.workspaces.speed, bezier = a.workspaces.bezier, style = a.workspaces.style })
+	hl.animation({ leaf = "workspacesIn", enabled = true, speed = a.workspaces.speed, bezier = a.workspaces.bezier, style = a.workspaces.style })
+	hl.animation({ leaf = "workspacesOut", enabled = true, speed = a.workspaces.speed, bezier = a.workspaces.bezier, style = a.workspaces.style })
+else
+	hl.curve("easeOutQuint", { type = "bezier", points = { { 0.23, 1 }, { 0.32, 1 } } })
+	hl.curve("easeInOutCubic", { type = "bezier", points = { { 0.65, 0.05 }, { 0.36, 1 } } })
+	hl.curve("linear", { type = "bezier", points = { { 0, 0 }, { 1, 1 } } })
+	hl.curve("almostLinear", { type = "bezier", points = { { 0.5, 0.5 }, { 0.75, 1.0 } } })
+	hl.curve("quick", { type = "bezier", points = { { 0.15, 0 }, { 0.1, 1 } } })
 
-hl.animation({ leaf = "global", enabled = true, speed = 10, bezier = "default" })
-hl.animation({ leaf = "border", enabled = true, speed = 5.39, bezier = "easeOutQuint" })
-hl.animation({ leaf = "windows", enabled = true, speed = 4.79, bezier = "easeOutQuint" })
-hl.animation({ leaf = "windowsIn", enabled = true, speed = 4.1, bezier = "easeOutQuint", style = "popin 87%" })
-hl.animation({ leaf = "windowsOut", enabled = true, speed = 1.49, bezier = "linear", style = "popin 87%" })
-hl.animation({ leaf = "fadeIn", enabled = true, speed = 1.73, bezier = "almostLinear" })
-hl.animation({ leaf = "fadeOut", enabled = true, speed = 1.46, bezier = "almostLinear" })
-hl.animation({ leaf = "fade", enabled = true, speed = 3.03, bezier = "quick" })
-hl.animation({ leaf = "layers", enabled = true, speed = 3.81, bezier = "easeOutQuint" })
-hl.animation({ leaf = "layersIn", enabled = true, speed = 4, bezier = "easeOutQuint", style = "fade" })
-hl.animation({ leaf = "layersOut", enabled = true, speed = 1.5, bezier = "linear", style = "fade" })
-hl.animation({ leaf = "fadeLayersIn", enabled = true, speed = 1.79, bezier = "almostLinear" })
-hl.animation({ leaf = "fadeLayersOut", enabled = true, speed = 1.39, bezier = "almostLinear" })
-hl.animation({ leaf = "workspaces", enabled = true, speed = 1.94, bezier = "almostLinear", style = "fade" })
-hl.animation({ leaf = "workspacesIn", enabled = true, speed = 1.21, bezier = "almostLinear", style = "fade" })
-hl.animation({ leaf = "workspacesOut", enabled = true, speed = 1.94, bezier = "almostLinear", style = "fade" })
+	hl.animation({ leaf = "global", enabled = true, speed = 10, bezier = "default" })
+	hl.animation({ leaf = "border", enabled = true, speed = 5.39, bezier = "easeOutQuint" })
+	hl.animation({ leaf = "windows", enabled = true, speed = 4.79, bezier = "easeOutQuint" })
+	hl.animation({ leaf = "windowsIn", enabled = true, speed = 4.1, bezier = "easeOutQuint", style = "popin 87%" })
+	hl.animation({ leaf = "windowsOut", enabled = true, speed = 1.49, bezier = "linear", style = "popin 87%" })
+	hl.animation({ leaf = "fadeIn", enabled = true, speed = 1.73, bezier = "almostLinear" })
+	hl.animation({ leaf = "fadeOut", enabled = true, speed = 1.46, bezier = "almostLinear" })
+	hl.animation({ leaf = "fade", enabled = true, speed = 3.03, bezier = "quick" })
+	hl.animation({ leaf = "layers", enabled = true, speed = 3.81, bezier = "easeOutQuint" })
+	hl.animation({ leaf = "layersIn", enabled = true, speed = 4, bezier = "easeOutQuint", style = "fade" })
+	hl.animation({ leaf = "layersOut", enabled = true, speed = 1.5, bezier = "linear", style = "fade" })
+	hl.animation({ leaf = "fadeLayersIn", enabled = true, speed = 1.79, bezier = "almostLinear" })
+	hl.animation({ leaf = "fadeLayersOut", enabled = true, speed = 1.39, bezier = "almostLinear" })
+	hl.animation({ leaf = "workspaces", enabled = true, speed = 1.94, bezier = "almostLinear", style = "fade" })
+	hl.animation({ leaf = "workspacesIn", enabled = true, speed = 1.21, bezier = "almostLinear", style = "fade" })
+	hl.animation({ leaf = "workspacesOut", enabled = true, speed = 1.94, bezier = "almostLinear", style = "fade" })
+end
 
 -- "Smart gaps" / "No gaps when only" — раскомментируй всё, если нужно
 -- https://wiki.hypr.land/Configuring/Basics/Workspace-Rules/
@@ -296,19 +347,20 @@ hl.config({
 hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
 hl.gesture({ fingers = 4, direction = "horizontal", action = "workspace" })
 
--- Настройка Hyprspace (Mission Control в стиле Catppuccin Mocha)
+-- Настройка Hyprspace (Mission Control — цвета из активной темы)
 if hl.plugin and hl.plugin.overview then
+	local ov = (theme and theme.overview) or {}
 	hl.config({
 		plugin = {
 			overview = {
-				panelColor = "rgba(" .. mocha.mantleAlpha .. "dd)",
-				panelBorderColor = "rgba(" .. mocha.mauveAlpha .. "ee)",
-				workspaceActiveBackground = "rgba(" .. mocha.surface0Alpha .. "cc)",
-				workspaceInactiveBackground = "rgba(" .. mocha.crustAlpha .. "aa)",
-				workspaceActiveBorder = "rgba(" .. mocha.mauveAlpha .. "ee)",
-				workspaceInactiveBorder = "rgba(" .. mocha.overlay0Alpha .. "88)",
+				panelColor = ov.panelColor or ("rgba(" .. mocha.mantleAlpha .. "dd)"),
+				panelBorderColor = ov.panelBorderColor or ("rgba(" .. mocha.mauveAlpha .. "ee)"),
+				workspaceActiveBackground = ov.workspaceActiveBackground or ("rgba(" .. mocha.surface0Alpha .. "cc)"),
+				workspaceInactiveBackground = ov.workspaceInactiveBackground or ("rgba(" .. mocha.crustAlpha .. "aa)"),
+				workspaceActiveBorder = ov.workspaceActiveBorder or ("rgba(" .. mocha.mauveAlpha .. "ee)"),
+				workspaceInactiveBorder = ov.workspaceInactiveBorder or ("rgba(" .. mocha.overlay0Alpha .. "88)"),
 				panelHeight = 220,
-				panelBorderWidth = 2,
+				panelBorderWidth = ov.panelBorderWidth or 2,
 				workspaceMargin = 12,
 				workspaceBorderSize = 2,
 				centerAligned = true,
@@ -317,6 +369,8 @@ if hl.plugin and hl.plugin.overview then
 				exitOnClick = true,
 				switchOnDrop = true,
 				exitOnSwitch = true,
+				showEmptyWorkspace = false,
+				showNewWorkspace = false,
 				disableGestures = true, -- используем нативные жесты Hyprland для 3 и 4 пальцев
 			},
 		},
@@ -392,6 +446,11 @@ hl.bind(
 	mainMod .. " + T",
 	hl.dsp.exec_cmd("darkman toggle"),
 	{ desc = "Переключить светлую/тёмную тему" }
+)
+hl.bind(
+	mainMod .. " + SHIFT + T",
+	hl.dsp.exec_cmd("~/.local/bin/hyprtheme gui"),
+	{ desc = "Апплет выбора темы оформления (Hyprtheme)" }
 )
 
 -- Управление окнами
@@ -663,10 +722,39 @@ hl.window_rule({
 	pin = true,
 })
 
--- Размытие фона для SwayOSD
-hl.layer_rule({
-	name = "blur-swayosd",
-	match = { namespace = "^swayosd$" },
-	blur = true,
-	ignore_alpha = 0.5,
+hl.window_rule({
+	name = "float-hyprtheme",
+	match = { class = "^com\\.vxxvvxxv\\.hyprtheme$" },
+	float = true,
+	center = true,
+	size = { 940, 660 },
 })
+
+-- OLED Smart No-Border: скрывать рамку, когда на воркспейсе открыто всего одно тайловое окно
+if theme and theme.smart_single_border then
+	hl.window_rule({
+		name = "oled-smart-single-border",
+		match = { float = false, workspace = "w[tv1]" },
+		border_size = 0,
+	})
+end
+
+-- Размытие стеклянных оверлейных слоёв (Waybar, Wofi, SwayNC, SwayOSD)
+if not theme or theme.layer_blur then
+	for _, ns in ipairs({ "waybar", "wofi", "swaync-control-center", "swaync-notification-window", "swayosd" }) do
+		hl.layer_rule({
+			name = "blur-" .. ns,
+			match = { namespace = "^" .. ns .. "$" },
+			blur = true,
+			ignore_alpha = 0.28,
+		})
+	end
+end
+
+if theme and theme.instant_wofi then
+	hl.layer_rule({
+		name = "instant-wofi",
+		match = { namespace = "^wofi$" },
+		no_anim = true,
+	})
+end

@@ -1,0 +1,100 @@
+{
+  "id": "tokyo-night",
+  "order": 31,
+  "category": "neon",
+  "category_label": "Неон, OLED & Sci-Fi",
+  "name": "Tokyo Night Neon Glow",
+  "subtitle": "Аура ночного Токио: цветное свечение активного окна и overshoot-пружина",
+  "cursor_theme": "Bibata-Modern-Ice",
+  "cursor_size": 24,
+  "wallpaper_style": "aura",
+  "colors": {
+    "bg": "#1a1b26",
+    "mantle": "#16161e",
+    "surface": "#24283b",
+    "text": "#c0caf5",
+    "subtext": "#a9b1d6",
+    "accent1": "#7aa2f7",
+    "accent2": "#bb9af7",
+    "border_active": "#7aa2f7",
+    "border_inactive": "#292e42",
+    "ok": "#9ece6a",
+    "warn": "#e0af68",
+    "urgent": "#f7768e"
+  },
+  "waybar": {
+    "style": "islands",
+    "font": "JetBrainsMono Nerd Font",
+    "alpha": 0.78,
+    "border_alpha": 0.32,
+    "active_ws_style": "gradient"
+  },
+  "hypr": {
+    "gaps_in": 6,
+    "gaps_out": 16,
+    "gaps_in_laptop": 6,
+    "gaps_out_laptop": 16,
+    "border_size": 2,
+    "resize_on_border": false,
+    "active_border_colors": ["rgba(7aa2f7ee)", "rgba(bb9af7ee)", "rgba(7dcfffee)"],
+    "active_border_angle": 45,
+    "inactive_border_rgba": "rgba(292e42bf)",
+    "rounding": 14,
+    "rounding_power": 3.2,
+    "active_opacity": 0.98,
+    "inactive_opacity": 0.93,
+    "dim_inactive": true,
+    "dim_strength": 0.08,
+    "layer_blur": true,
+    "instant_wofi": false,
+    "blur": {
+      "enabled": true,
+      "size": 7,
+      "passes": 3,
+      "passes_laptop": 2,
+      "vibrancy": 0.24,
+      "noise": 0.01,
+      "contrast": 1.0,
+      "brightness": 1.0
+    },
+    "shadow": {
+      "enabled": true,
+      "range": 24,
+      "render_power": 3,
+      "color": "rgba(7aa2f766)",
+      "color_inactive": "rgba(0f0f17aa)"
+    },
+    "curves": {
+      "neonOvershoot": [0.05, 0.90, 0.10, 1.10],
+      "neonSoftBounce": [0.16, 1.00, 0.30, 1.06],
+      "neonSnappyOut": [0.36, 0.00, 0.66, -0.05],
+      "linear": [0.0, 0.0, 1.0, 1.0]
+    },
+    "animations": {
+      "global": { "speed": 8.0, "bezier": "neonSoftBounce" },
+      "border": { "speed": 6.0, "bezier": "neonSoftBounce" },
+      "borderangle": { "enabled": true, "speed_desktop": 90, "speed_laptop": 28 },
+      "windows": { "speed": 5.0, "bezier": "neonOvershoot", "style": "popin 82%" },
+      "windowsIn": { "speed": 4.8, "bezier": "neonOvershoot", "style": "popin 78%" },
+      "windowsOut": { "speed": 3.0, "bezier": "neonSnappyOut", "style": "popin 85%" },
+      "fade": { "speed": 3.5, "bezier": "neonSoftBounce" },
+      "layersIn": { "speed": 4.2, "bezier": "neonOvershoot", "style": "popin 88%" },
+      "layersOut": { "speed": 2.4, "bezier": "neonSnappyOut", "style": "fade" },
+      "workspaces": { "speed": 5.2, "bezier": "neonSoftBounce", "style": "slidefade 18%" }
+    }
+  },
+  "terminal": {
+    "alpha": 0.88,
+    "cursor": "#c0caf5",
+    "selection_bg": "#283457",
+    "ansi": [
+      "#15161e", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6",
+      "#414868", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#c0caf5"
+    ]
+  },
+  "nvim": {
+    "colorscheme": "tokyonight-night",
+    "transparent": false,
+    "bg_override": ""
+  }
+}

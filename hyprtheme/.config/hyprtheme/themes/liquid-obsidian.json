@@ -1,0 +1,99 @@
+{
+  "id": "liquid-obsidian",
+  "order": 11,
+  "category": "glass",
+  "category_label": "Стекло & macOS",
+  "name": "Liquid Obsidian Glass",
+  "subtitle": "macOS Tahoe / Sequoia: жидкое стекло, squircle и 1px блик",
+  "cursor_theme": "Bibata-Modern-Ice",
+  "cursor_size": 24,
+  "wallpaper_style": "aura",
+  "colors": {
+    "bg": "#090b10",
+    "mantle": "#0e121c",
+    "surface": "#151b28",
+    "text": "#f2f5fa",
+    "subtext": "#9aa5b8",
+    "accent1": "#5e9eff",
+    "accent2": "#a78bfa",
+    "border_active": "#e2ecff",
+    "border_inactive": "#2a3346",
+    "ok": "#34d399",
+    "warn": "#fbbf24",
+    "urgent": "#ff5f6d"
+  },
+  "waybar": {
+    "style": "islands",
+    "font": "JetBrainsMono Nerd Font",
+    "alpha": 0.60,
+    "border_alpha": 0.24,
+    "active_ws_style": "pill"
+  },
+  "hypr": {
+    "gaps_in": 6,
+    "gaps_out": 16,
+    "gaps_in_laptop": 6,
+    "gaps_out_laptop": 16,
+    "border_size": 1,
+    "resize_on_border": true,
+    "active_border_colors": ["rgba(e2ecff85)", "rgba(5e9eff59)", "rgba(ffffff1c)", "rgba(a78bfa4d)"],
+    "active_border_angle": 135,
+    "inactive_border_rgba": "rgba(ffffff18)",
+    "rounding": 16,
+    "rounding_power": 4.0,
+    "active_opacity": 0.96,
+    "inactive_opacity": 0.90,
+    "dim_inactive": false,
+    "dim_strength": 0.05,
+    "layer_blur": true,
+    "instant_wofi": false,
+    "blur": {
+      "enabled": true,
+      "size": 9,
+      "passes": 4,
+      "passes_laptop": 3,
+      "vibrancy": 0.32,
+      "noise": 0.018,
+      "contrast": 1.05,
+      "brightness": 0.94
+    },
+    "shadow": {
+      "enabled": true,
+      "range": 26,
+      "render_power": 4,
+      "color": "rgba(00000088)",
+      "color_inactive": "rgba(00000044)"
+    },
+    "curves": {
+      "liquidSpring": [0.22, 1.14, 0.36, 1.0],
+      "appleDecel": [0.16, 1.0, 0.30, 1.0],
+      "glassExit": [0.32, 0.0, 0.67, 0.0]
+    },
+    "animations": {
+      "global": { "speed": 8.0, "bezier": "appleDecel" },
+      "border": { "speed": 6.0, "bezier": "appleDecel" },
+      "borderangle": { "enabled": false, "speed_desktop": 90, "speed_laptop": 25 },
+      "windows": { "speed": 4.6, "bezier": "liquidSpring", "style": "popin 84%" },
+      "windowsIn": { "speed": 4.4, "bezier": "liquidSpring", "style": "popin 82%" },
+      "windowsOut": { "speed": 2.2, "bezier": "glassExit", "style": "popin 88%" },
+      "fade": { "speed": 3.0, "bezier": "appleDecel" },
+      "layersIn": { "speed": 3.6, "bezier": "liquidSpring", "style": "popin 92%" },
+      "layersOut": { "speed": 1.8, "bezier": "glassExit", "style": "fade" },
+      "workspaces": { "speed": 4.2, "bezier": "appleDecel", "style": "slidefade 18%" }
+    }
+  },
+  "terminal": {
+    "alpha": 0.80,
+    "cursor": "#5e9eff",
+    "selection_bg": "#23304a",
+    "ansi": [
+      "#151b28", "#ff5f6d", "#34d399", "#fbbf24", "#5e9eff", "#a78bfa", "#38bdf8", "#cbd5e1",
+      "#334155", "#ff7b86", "#6ee7b7", "#fcd34d", "#82b4ff", "#c4b5fd", "#7dd3fc", "#f8fafc"
+    ]
+  },
+  "nvim": {
+    "colorscheme": "tokyonight-night",
+    "transparent": true,
+    "bg_override": ""
+  }
+}

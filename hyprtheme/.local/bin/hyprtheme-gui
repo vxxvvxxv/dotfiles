@@ -1,0 +1,832 @@
+#!/usr/bin/env python3
+"""
+hyprtheme-gui — Native GTK4 / Libadwaita Graphical Theme Switcher & Top-Bar Applet.
+Automatically discovers all `*.json` themes in `~/.config/hyprtheme/themes/`,
+renders live Cairo mini-desktop previews, applies themes in 1 click without logout,
+provides per-theme OLED-safe border presets + arbitrary color picker, global OLED burn-in
+protection toggles, and custom theme creation directly from the UI.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import signal
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+
+HOME = Path.home()
+THEMES_DIR = HOME / ".config" / "hyprtheme" / "themes"
+STATE_DIR = HOME / ".local" / "state" / "hyprtheme"
+STATE_FILE = STATE_DIR / "state.json"
+OVERRIDES_FILE = STATE_DIR / "overrides.json"
+HYPRTHEME_BIN = HOME / ".local" / "bin" / "hyprtheme"
+PID_FILE = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "hyprtheme-gui.pid"
+
+WAYBAR_LABELS = {
+    "islands": "3 острова",
+    "flat-kanji": "Плоский (кандзи)",
+    "shelf": "Матовая полка",
+    "brutalist": "Сетка 90°",
+    "hud": "Тактический HUD",
+}
+
+OLED_BORDER_PRESETS = [
+    ("#3f3f46", "OLED Графит (#3f3f46 — ~24% яркости, рекомендуемый для OLED)"),
+    ("#52525b", "OLED Титан (#52525b — ~34% яркости)"),
+    ("#9a3412", "OLED Терракота (#9a3412 — приглушённый оранжевый, в 3× безопаснее #ff4d00)"),
+    ("#334155", "OLED Сланец (#334155 — приглушённый холодный индиго)"),
+    ("#14532d", "OLED Изумруд (#14532d — приглушённый лесной)"),
+]
+
+APP_CSS = """
+.oled-banner {
+    background: alpha(@card_bg_color, 0.85);
+    border: 1px solid alpha(@borders, 0.7);
+    border-radius: 10px;
+    padding: 7px 12px;
+}
+.border-chip {
+    min-height: 22px;
+    min-width: 0;
+    padding: 1px 8px;
+    font-size: 11.5px;
+    border-radius: 6px;
+}
+.border-chip-active {
+    background: alpha(@accent_bg_color, 0.28);
+    color: @accent_color;
+    border: 1px solid @accent_bg_color;
+    font-weight: 700;
+}
+.swatch-btn {
+    min-height: 22px;
+    min-width: 22px;
+    padding: 2px;
+    border-radius: 999px;
+}
+"""
+
+
+def hex_rgb(hex_str: str) -> tuple[float, float, float]:
+    h = hex_str.lstrip("#")
+    if len(h) != 6:
+        return (0.5, 0.5, 0.5)
+    return (int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0)
+
+
+def rgba_to_hex(rgba: Gdk.RGBA) -> str:
+    r = max(0, min(255, round(rgba.red * 255)))
+    g = max(0, min(255, round(rgba.green * 255)))
+    b = max(0, min(255, round(rgba.blue * 255)))
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def rounded_rect(ctx, x: float, y: float, w: float, h: float, r: float, chamfer: bool = False) -> None:
+    r = max(0.0, min(r, w / 2.0, h / 2.0))
+    ctx.new_sub_path()
+    if r == 0:
+        ctx.rectangle(x, y, w, h)
+        return
+    if chamfer:
+        ctx.move_to(x + r, y)
+        ctx.line_to(x + w - r, y)
+        ctx.line_to(x + w, y + r)
+        ctx.line_to(x + w, y + h - r)
+        ctx.line_to(x + w - r, y + h)
+        ctx.line_to(x + r, y + h)
+        ctx.line_to(x, y + h - r)
+        ctx.line_to(x, y + r)
+        ctx.close_path()
+        return
+    ctx.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+    ctx.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+    ctx.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+    ctx.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+    ctx.close_path()
+
+
+def load_themes() -> list[dict]:
+    items = []
+    if THEMES_DIR.is_dir():
+        for p in sorted(THEMES_DIR.glob("*.json")):
+            try:
+                d = json.loads(p.read_text(encoding="utf-8"))
+                if d.get("hidden", False):
+                    continue
+                d.setdefault("id", p.stem)
+                items.append(d)
+            except Exception:
+                pass
+    items.sort(key=lambda t: (t.get("order", 999), t.get("name", t["id"])))
+    return items
+
+
+def read_active_id() -> str:
+    if STATE_FILE.is_file():
+        try:
+            return json.loads(STATE_FILE.read_text(encoding="utf-8")).get("id", "catppuccin-mocha")
+        except Exception:
+            pass
+    return "catppuccin-mocha"
+
+
+def read_overrides() -> dict:
+    base = {
+        "global": {"smart_single_border": False, "oled_bar_safe": False},
+        "themes": {},
+    }
+    if OVERRIDES_FILE.is_file():
+        try:
+            raw = json.loads(OVERRIDES_FILE.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                if isinstance(raw.get("global"), dict):
+                    base["global"].update(raw["global"])
+                if isinstance(raw.get("themes"), dict):
+                    base["themes"].update(raw["themes"])
+        except Exception:
+            pass
+    return base
+
+
+class ColorDotArea(Gtk.DrawingArea):
+    """Draws a crisp circular color swatch with an active selection ring."""
+
+    def __init__(self, hex_color: str, selected: bool = False) -> None:
+        super().__init__()
+        self.hex_color = hex_color
+        self.selected = selected
+        self.set_content_width(18)
+        self.set_content_height(18)
+        self.set_draw_func(self._on_draw)
+
+    def _on_draw(self, _area, ctx, w: int, h: int) -> None:
+        cx, cy = w / 2.0, h / 2.0
+        radius = min(w, h) / 2.0 - (1.5 if self.selected else 2.2)
+
+        ctx.arc(cx, cy, radius, 0, 2 * math.pi)
+        ctx.set_source_rgb(*hex_rgb(self.hex_color))
+        ctx.fill_preserve()
+
+        if self.selected:
+            ctx.set_line_width(2.0)
+            ctx.set_source_rgba(1.0, 1.0, 1.0, 0.95)
+            ctx.stroke()
+        else:
+            ctx.set_line_width(1.0)
+            ctx.set_source_rgba(1.0, 1.0, 1.0, 0.25)
+            ctx.stroke()
+
+
+class ThemePreviewArea(Gtk.DrawingArea):
+    """Renders a crisp miniature desktop mockup for a theme using Cairo."""
+
+    def __init__(
+        self,
+        theme: dict,
+        border_mode: str = "default",
+        border_color: str = "",
+        oled_bar_safe: bool = False,
+    ) -> None:
+        super().__init__()
+        self.theme = theme
+        self.border_mode = border_mode
+        self.border_color = border_color
+        self.oled_bar_safe = oled_bar_safe
+        self.set_content_width(132)
+        self.set_content_height(84)
+        self.set_draw_func(self._on_draw)
+
+    def _on_draw(self, _area, ctx, w: int, h: int) -> None:
+        c = self.theme["colors"]
+        hy = self.theme["hypr"]
+        wb_style = self.theme.get("waybar", {}).get("style", "islands")
+        chamfer = hy.get("rounding_power", 2.0) == 1.0
+        rad = min(7.0, hy.get("rounding", 10) * 0.45)
+
+        eff_border = c["border_active"]
+        draw_border = hy.get("border_size", 1) > 0
+        if self.border_mode == "none":
+            draw_border = False
+        elif self.border_mode == "color" and len(self.border_color.lstrip("#")) == 6:
+            draw_border = True
+            eff_border = self.border_color
+
+        # Outer card clip
+        rounded_rect(ctx, 0, 0, w, h, 8)
+        ctx.clip()
+
+        # Wallpaper background + ambient accent glow
+        ctx.set_source_rgb(*hex_rgb(c["bg"]))
+        ctx.paint()
+
+        import cairo
+
+        rg = cairo.RadialGradient(w * 0.25, h * 0.25, 4, w * 0.25, h * 0.25, w * 0.75)
+        r1, g1, b1 = hex_rgb(c["accent1"])
+        r2, g2, b2 = hex_rgb(c["accent2"])
+        rg.add_color_stop_rgba(0, r1, g1, b1, 0.26)
+        rg.add_color_stop_rgba(0.6, r2, g2, b2, 0.10)
+        rg.add_color_stop_rgba(1, *hex_rgb(c["bg"]), 0.0)
+        ctx.set_source(rg)
+        ctx.paint()
+
+        # Mini Waybar at top
+        if wb_style in ("flat-kanji", "brutalist"):
+            ctx.set_source_rgb(*(hex_rgb("#000000") if wb_style == "brutalist" else hex_rgb(c.get("mantle", c["bg"]))))
+            ctx.rectangle(0, 0, w, 12)
+            ctx.fill()
+            if self.oled_bar_safe:
+                ctx.set_source_rgb(*hex_rgb(c["surface"]))
+                ctx.rectangle(6, 1, 14, 10)
+                ctx.fill()
+                ctx.set_source_rgba(*hex_rgb(c["accent1"]), 0.65)
+                ctx.rectangle(6, 10, 14, 1.5)
+                ctx.fill()
+            else:
+                ctx.set_source_rgb(*hex_rgb(c["accent1"]))
+                ctx.rectangle(6, 0 if wb_style == "brutalist" else 10, 14, 12 if wb_style == "brutalist" else 2)
+                ctx.fill()
+        elif wb_style == "shelf":
+            rounded_rect(ctx, 5, 3, w - 10, 10, 3)
+            ctx.set_source_rgb(*hex_rgb(c["surface"]))
+            ctx.fill()
+            rounded_rect(ctx, 7, 5, 12, 6, 2)
+            ctx.set_source_rgb(*(hex_rgb(c["bg"]) if self.oled_bar_safe else hex_rgb(c["accent1"])))
+            ctx.fill()
+        else:
+            ir = 0 if wb_style == "hud" else 4
+            for bx, bw in [(6, 24), (46, 36), (92, 34)]:
+                rounded_rect(ctx, bx, 4, bw, 9, ir)
+                ctx.set_source_rgba(*hex_rgb(c.get("mantle", c["surface"])), 0.88)
+                ctx.fill()
+            rounded_rect(ctx, 8, 5.5, 9, 6, max(0, ir - 1))
+            ctx.set_source_rgb(*(hex_rgb(c["surface"]) if self.oled_bar_safe else hex_rgb(c["accent1"])))
+            ctx.fill()
+
+        # Mini tiled windows (Active left + 2 stacked right)
+        pad = 6 if hy.get("gaps_out", 12) > 6 else 3
+        top_y = 18
+        win_h = h - top_y - pad - 10
+        left_w = int((w - pad * 3) * 0.56)
+        right_x = pad * 2 + left_w
+        right_w = w - right_x - pad
+
+        # Active left window
+        rounded_rect(ctx, pad, top_y, left_w, win_h, rad, chamfer=chamfer)
+        ctx.set_source_rgba(*hex_rgb(c["surface"]), 0.88)
+        if draw_border:
+            ctx.fill_preserve()
+            ctx.set_line_width(1.6)
+            ctx.set_source_rgb(*hex_rgb(eff_border))
+            ctx.stroke()
+        else:
+            ctx.fill()
+
+        # Faux code lines inside active window
+        for idx, (col, lw) in enumerate([(c["accent2"], 0.45), (c["accent1"], 0.72), (c["text"], 0.58)]):
+            ctx.set_source_rgba(*hex_rgb(col), 0.85)
+            ctx.rectangle(pad + 6, top_y + 7 + idx * 7, (left_w - 14) * lw, 2.5)
+            ctx.fill()
+
+        # Right stacked inactive windows
+        half_h = (win_h - 4) / 2.0
+        for ry in (top_y, top_y + half_h + 4):
+            rounded_rect(ctx, right_x, ry, right_w, half_h, rad, chamfer=chamfer)
+            ctx.set_source_rgba(*hex_rgb(c["bg"]), 0.86)
+            if draw_border:
+                ctx.fill_preserve()
+                ctx.set_line_width(1.0)
+                ctx.set_source_rgba(*hex_rgb(c["border_inactive"]), 0.85)
+                ctx.stroke()
+            else:
+                ctx.fill()
+
+        # Bottom color swatch strip
+        swatches = [c["bg"], c["surface"], eff_border, c["accent1"], c["accent2"], c["ok"], c["text"]]
+        sw_w = w / len(swatches)
+        for i, col in enumerate(swatches):
+            ctx.set_source_rgb(*hex_rgb(col))
+            ctx.rectangle(i * sw_w, h - 6, sw_w + 0.5, 6)
+            ctx.fill()
+
+
+class HyprthemeWindow(Adw.ApplicationWindow):
+    def __init__(self, app: Adw.Application) -> None:
+        super().__init__(application=app, title="Темы оформления Hyprland")
+        self.set_default_size(940, 660)
+        self.active_id = read_active_id()
+        self.overrides = read_overrides()
+        self.current_cat = "all"
+        self.search_query = ""
+        self.themes = load_themes()
+
+        # Escape closes applet immediately
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", self._on_key_pressed)
+        self.add_controller(key_ctrl)
+
+        root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.set_content(root_box)
+
+        # HeaderBar
+        header = Adw.HeaderBar()
+        title_widget = Adw.WindowTitle(
+            title="Темы оформления Hyprland",
+            subtitle="Живое переключение стиля, рамок, OLED-защиты, бара и терминала",
+        )
+        header.set_title_widget(title_widget)
+
+        # "+ Новая тема" MenuButton with Popover
+        new_btn = Gtk.MenuButton(label="+ Тема")
+        new_btn.add_css_class("suggested-action")
+        new_btn.set_tooltip_text("Создать новую тему на базе выбранной")
+        new_btn.set_popover(self._build_new_theme_popover())
+        header.pack_end(new_btn)
+
+        root_box.append(header)
+
+        # Toolbar: Search + Category Filter Pills + OLED Protection Banner
+        toolbar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        toolbar.set_margin_top(10)
+        toolbar.set_margin_bottom(8)
+        toolbar.set_margin_start(14)
+        toolbar.set_margin_end(14)
+
+        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.search_entry = Gtk.SearchEntry(placeholder_text="Поиск темы, палитры или стиля Waybar...")
+        self.search_entry.set_hexpand(True)
+        self.search_entry.connect("search-changed", self._on_search_changed)
+        top_row.append(self.search_entry)
+        toolbar.append(top_row)
+
+        cat_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.cat_buttons: dict[str, Gtk.ToggleButton] = {}
+        categories = [
+            ("all", "Все"),
+            ("classic", "Классика"),
+            ("glass", "Стекло & macOS"),
+            ("minimal", "Минимализм & Уют"),
+            ("neon", "Неон & OLED"),
+            ("custom", "Свои"),
+        ]
+        for cid, clabel in categories:
+            b = Gtk.ToggleButton(label=clabel)
+            b.set_active(cid == "all")
+            b.connect("toggled", self._on_cat_toggled, cid)
+            self.cat_buttons[cid] = b
+            cat_box.append(b)
+        toolbar.append(cat_box)
+
+        # OLED Protection Bar (Global toggles)
+        toolbar.append(self._build_oled_banner())
+        root_box.append(toolbar)
+
+        # Scrollable list of theme cards
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_vexpand(True)
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+
+        self.list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.list_box.set_margin_top(6)
+        self.list_box.set_margin_bottom(14)
+        self.list_box.set_margin_start(14)
+        self.list_box.set_margin_end(14)
+        scrolled.set_child(self.list_box)
+        root_box.append(scrolled)
+
+        # Status footer
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        footer.set_margin_top(6)
+        footer.set_margin_bottom(10)
+        footer.set_margin_start(16)
+        footer.set_margin_end(16)
+        self.status_label = Gtk.Label(
+            label="Настройки OLED и рамок сохраняются в ~/.local/state/hyprtheme/overrides.json  ·  Alt + Shift + T",
+            xalign=0.0,
+        )
+        self.status_label.add_css_class("dim-label")
+        self.status_label.add_css_class("caption")
+        self.status_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.status_label.set_hexpand(True)
+        footer.append(self.status_label)
+        root_box.append(footer)
+
+        self._populate_cards()
+
+    def _build_oled_banner(self) -> Gtk.Widget:
+        banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        banner.add_css_class("oled-banner")
+
+        g_ov = self.overrides.get("global", {})
+
+        shield_lbl = Gtk.Label(label="🛡️ Защита OLED:", xalign=0.0)
+        shield_lbl.add_css_class("caption-heading")
+        banner.append(shield_lbl)
+
+        # Toggle 1: Smart No-Border (1 window)
+        sw1_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        sw1_box.set_tooltip_text(
+            "Скрывать рамку окна, если на рабочем столе открыто только одно тайловое окно (снижает статическое свечение краёв экрана на ~80%)"
+        )
+        sw1_lbl = Gtk.Label(label="Smart No-Border (1 окно)")
+        sw1_lbl.add_css_class("caption")
+        self.smart_border_switch = Gtk.Switch()
+        self.smart_border_switch.set_valign(Gtk.Align.CENTER)
+        self.smart_border_switch.set_active(bool(g_ov.get("smart_single_border", False)))
+        self.smart_border_switch.connect("notify::active", self._on_oled_toggled)
+        sw1_box.append(sw1_lbl)
+        sw1_box.append(self.smart_border_switch)
+        banner.append(sw1_box)
+
+        sep = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
+        banner.append(sep)
+
+        # Toggle 2: OLED-safe Waybar
+        sw2_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        sw2_box.set_tooltip_text(
+            "Убирать статичные 1px разделительные линии и яркую заливку активного воркспейса в верхней панели Waybar"
+        )
+        sw2_lbl = Gtk.Label(label="OLED-защита панели")
+        sw2_lbl.add_css_class("caption")
+        self.bar_safe_switch = Gtk.Switch()
+        self.bar_safe_switch.set_valign(Gtk.Align.CENTER)
+        self.bar_safe_switch.set_active(bool(g_ov.get("oled_bar_safe", False)))
+        self.bar_safe_switch.connect("notify::active", self._on_oled_toggled)
+        sw2_box.append(sw2_lbl)
+        sw2_box.append(self.bar_safe_switch)
+        banner.append(sw2_box)
+
+        return banner
+
+    def _on_oled_toggled(self, _sw: Gtk.Switch, _pspec) -> None:
+        sb = "on" if self.smart_border_switch.get_active() else "off"
+        bs = "on" if self.bar_safe_switch.get_active() else "off"
+        self.status_label.set_text("Обновление параметров OLED-защиты...")
+
+        def worker() -> None:
+            subprocess.run(
+                [str(HYPRTHEME_BIN), "oled", "--smart-border", sb, "--bar-safe", bs],
+                check=False,
+            )
+            GLib.idle_add(self._reload_overrides_ui, f"OLED-защита обновлена (Smart No-Border: {sb}, Панель: {bs})")
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _build_new_theme_popover(self) -> Gtk.Popover:
+        pop = Gtk.Popover()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.set_margin_top(10)
+        box.set_margin_bottom(10)
+        box.set_margin_start(10)
+        box.set_margin_end(10)
+
+        lbl = Gtk.Label(label="ID новой темы (латиница, например my-oled):", xalign=0.0)
+        lbl.add_css_class("caption")
+        entry = Gtk.Entry(placeholder_text="my-custom-theme")
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        create_btn = Gtk.Button(label="Создать и открыть в Neovim")
+        create_btn.add_css_class("suggested-action")
+
+        def on_create(_btn) -> None:
+            raw_id = entry.get_text().strip()
+            if not raw_id:
+                return
+            base = self.active_id or "catppuccin-mocha"
+            res = subprocess.run(
+                [str(HYPRTHEME_BIN), "new", raw_id, "--base", base],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            pop.popdown()
+            if res.returncode == 0:
+                entry.set_text("")
+                self.themes = load_themes()
+                self._populate_cards()
+                safe_id = "".join(ch for ch in raw_id.lower().replace("_", "-") if ch.isalnum() or ch == "-").strip("-")
+                target_json = THEMES_DIR / f"{safe_id}.json"
+                if target_json.is_file():
+                    subprocess.Popen(["foot", "-e", "nvim", str(target_json)], start_new_session=True)
+                self.status_label.set_text(f"Создана тема: {safe_id}.json")
+            else:
+                self.status_label.set_text(res.stderr.strip() or "Ошибка создания темы")
+
+        create_btn.connect("clicked", on_create)
+        entry.connect("activate", on_create)
+        btn_row.append(create_btn)
+
+        box.append(lbl)
+        box.append(entry)
+        box.append(btn_row)
+        pop.set_child(box)
+        return pop
+
+    def _on_key_pressed(self, _ctrl, keyval: int, _keycode: int, _state) -> bool:
+        if keyval == Gdk.KEY_Escape:
+            self.close()
+            return True
+        return False
+
+    def _on_search_changed(self, entry: Gtk.SearchEntry) -> None:
+        self.search_query = entry.get_text().strip().lower()
+        self._populate_cards()
+
+    def _on_cat_toggled(self, btn: Gtk.ToggleButton, cid: str) -> None:
+        if not btn.get_active():
+            if self.current_cat == cid:
+                btn.set_active(True)
+            return
+        self.current_cat = cid
+        for k, other in self.cat_buttons.items():
+            if k != cid and other.get_active():
+                other.set_active(False)
+        self._populate_cards()
+
+    def _populate_cards(self) -> None:
+        child = self.list_box.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            self.list_box.remove(child)
+            child = nxt
+
+        for t in self.themes:
+            if self.current_cat != "all" and t.get("category") != self.current_cat:
+                continue
+            if self.search_query:
+                hay = f"{t['id']} {t.get('name','')} {t.get('subtitle','')} {t.get('waybar',{}).get('style','')}".lower()
+                if self.search_query not in hay:
+                    continue
+            self.list_box.append(self._build_card(t))
+
+    def _build_card(self, t: dict) -> Gtk.Widget:
+        tid = t["id"]
+        is_active = tid == self.active_id
+        tov = self.overrides.get("themes", {}).get(tid, {})
+        bmode = tov.get("border_mode", "default")
+        bcol = str(tov.get("border_color", "")).lower()
+        oled_bar_safe = bool(self.overrides.get("global", {}).get("oled_bar_safe", False))
+
+        frame = Gtk.Frame()
+        frame.add_css_class("card")
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        row.set_margin_top(10)
+        row.set_margin_bottom(10)
+        row.set_margin_start(12)
+        row.set_margin_end(12)
+
+        # Left: Cairo mini desktop preview (live-reflecting chosen border & OLED mode)
+        preview = ThemePreviewArea(t, border_mode=bmode, border_color=bcol, oled_bar_safe=oled_bar_safe)
+        preview.set_valign(Gtk.Align.CENTER)
+        row.append(preview)
+
+        # Center: Title, subtitle, metadata badges, and Border Color / OLED Preset selector
+        info_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        info_box.set_hexpand(True)
+        info_box.set_valign(Gtk.Align.CENTER)
+
+        title_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        name_lbl = Gtk.Label(label=t.get("name", tid), xalign=0.0)
+        name_lbl.add_css_class("heading")
+        title_row.append(name_lbl)
+
+        if is_active:
+            act_badge = Gtk.Label(label="● Активна")
+            act_badge.add_css_class("success")
+            act_badge.add_css_class("caption-heading")
+            title_row.append(act_badge)
+
+        info_box.append(title_row)
+
+        sub_lbl = Gtk.Label(label=t.get("subtitle", ""), xalign=0.0, wrap=True)
+        sub_lbl.set_max_width_chars(54)
+        sub_lbl.add_css_class("dim-label")
+        sub_lbl.add_css_class("caption")
+        info_box.append(sub_lbl)
+
+        hy = t["hypr"]
+        wb_kind = WAYBAR_LABELS.get(t.get("waybar", {}).get("style", "islands"), "Острова")
+        corner = (
+            "Фаска 45°"
+            if hy.get("rounding_power") == 1.0
+            else (
+                "Острые 90°"
+                if hy.get("rounding") == 0
+                else f"r={hy.get('rounding')} (p={hy.get('rounding_power', 2.0)})"
+            )
+        )
+        curve_name = next(iter(hy.get("curves", {"default": []}).keys()))
+        nvim_name = t.get("nvim", {}).get("colorscheme", "catppuccin")
+        meta_lbl = Gtk.Label(
+            label=f"Waybar: {wb_kind}   ·   Углы: {corner}   ·   Кривая: {curve_name}   ·   Nvim: {nvim_name}",
+            xalign=0.0,
+        )
+        meta_lbl.add_css_class("caption")
+        meta_lbl.add_css_class("monospace")
+        meta_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        info_box.append(meta_lbl)
+
+        # Border Color & OLED Presets Row
+        border_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        border_row.set_margin_top(3)
+
+        b_title = Gtk.Label(label="Рамка:", xalign=0.0)
+        b_title.add_css_class("caption")
+        b_title.add_css_class("dim-label")
+        border_row.append(b_title)
+
+        btn_auto = Gtk.Button(label="Авто")
+        btn_auto.add_css_class("border-chip")
+        if bmode == "default":
+            btn_auto.add_css_class("border-chip-active")
+        else:
+            btn_auto.add_css_class("flat")
+        btn_auto.set_tooltip_text(f"Исходная рамка темы ({t['colors']['border_active']})")
+        btn_auto.connect("clicked", self._on_border_selected, tid, "default")
+        border_row.append(btn_auto)
+
+        btn_none = Gtk.Button(label="0px")
+        btn_none.add_css_class("border-chip")
+        if bmode == "none":
+            btn_none.add_css_class("border-chip-active")
+        else:
+            btn_none.add_css_class("flat")
+        btn_none.set_tooltip_text("Без рамки (0px — максимальная защита OLED)")
+        btn_none.connect("clicked", self._on_border_selected, tid, "none")
+        border_row.append(btn_none)
+
+        presets = list(OLED_BORDER_PRESETS)
+        theme_acc = t["colors"]["accent1"].lower()
+        if all(p[0] != theme_acc for p in presets):
+            presets.append((theme_acc, f"Яркий акцент темы ({theme_acc})"))
+
+        for p_hex, p_tip in presets:
+            is_sel = bmode == "color" and bcol == p_hex
+            sw_btn = Gtk.Button()
+            sw_btn.add_css_class("flat")
+            sw_btn.add_css_class("swatch-btn")
+            sw_btn.set_tooltip_text(p_tip)
+            sw_btn.set_child(ColorDotArea(p_hex, selected=is_sel))
+            sw_btn.connect("clicked", self._on_border_selected, tid, p_hex)
+            border_row.append(sw_btn)
+
+        # Arbitrary Color Picker (Gtk.ColorDialogButton)
+        cdlg = Gtk.ColorDialog(title=f"Цвет рамки — {t.get('name', tid)}", with_alpha=False)
+        cbtn = Gtk.ColorDialogButton(dialog=cdlg)
+        cbtn.set_valign(Gtk.Align.CENTER)
+        cbtn.set_tooltip_text("Палитра / пипетка: выбрать любой свой цвет рамки")
+        init_rgba = Gdk.RGBA()
+        init_hex = bcol if (bmode == "color" and len(bcol) == 7) else t["colors"]["border_active"]
+        if not init_rgba.parse(init_hex):
+            init_rgba.parse("#3f3f46")
+        cbtn.set_rgba(init_rgba)
+        cbtn.connect("notify::rgba", self._on_custom_color_picked, tid)
+        border_row.append(cbtn)
+
+        if bmode == "color" and bcol:
+            cur_hex_lbl = Gtk.Label(label=bcol)
+            cur_hex_lbl.add_css_class("caption")
+            cur_hex_lbl.add_css_class("monospace")
+            cur_hex_lbl.add_css_class("dim-label")
+            border_row.append(cur_hex_lbl)
+
+        info_box.append(border_row)
+        row.append(info_box)
+
+        # Right: Apply button (+ Day/Night buttons if adaptive)
+        act_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        act_box.set_valign(Gtk.Align.CENTER)
+
+        apply_btn = Gtk.Button(label="Активна" if is_active else "Применить")
+        if not is_active:
+            apply_btn.add_css_class("suggested-action")
+        apply_btn.connect("clicked", self._on_apply_clicked, tid, None)
+        act_box.append(apply_btn)
+
+        if t.get("adaptive"):
+            mode_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            b_day = Gtk.Button(label="☀️ День")
+            b_day.add_css_class("flat")
+            b_day.connect("clicked", self._on_apply_clicked, tid, "light")
+            b_night = Gtk.Button(label="🌙 Ночь")
+            b_night.add_css_class("flat")
+            b_night.connect("clicked", self._on_apply_clicked, tid, "dark")
+            mode_row.append(b_day)
+            mode_row.append(b_night)
+            act_box.append(mode_row)
+
+        row.append(act_box)
+        frame.set_child(row)
+        return frame
+
+    def _on_custom_color_picked(self, cbtn: Gtk.ColorDialogButton, _pspec, theme_id: str) -> None:
+        picked_hex = rgba_to_hex(cbtn.get_rgba())
+        tov = self.overrides.get("themes", {}).get(theme_id, {})
+        if tov.get("border_mode") == "color" and tov.get("border_color", "").lower() == picked_hex:
+            return
+        self._apply_border_choice(theme_id, picked_hex)
+
+    def _on_border_selected(self, _btn: Gtk.Button, theme_id: str, value: str) -> None:
+        self._apply_border_choice(theme_id, value)
+
+    def _apply_border_choice(self, theme_id: str, value: str) -> None:
+        self.status_label.set_text(f"Обновление рамки для {theme_id} ({value})...")
+
+        def worker() -> None:
+            subprocess.run([str(HYPRTHEME_BIN), "border", theme_id, value], check=False)
+            msg = (
+                f"Рамка темы {theme_id}: {value} (применено на лету)"
+                if theme_id == self.active_id
+                else f"Рамка темы {theme_id}: {value} (сохранено)"
+            )
+            GLib.idle_add(self._reload_overrides_ui, msg)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _reload_overrides_ui(self, status_msg: str) -> bool:
+        self.overrides = read_overrides()
+        self._populate_cards()
+        self.status_label.set_text(status_msg)
+        return False
+
+    def _on_apply_clicked(self, _btn: Gtk.Button, theme_id: str, force_mode: str | None) -> None:
+        self.status_label.set_text(f"Применение темы {theme_id}...")
+
+        def worker() -> None:
+            subprocess.run([str(HYPRTHEME_BIN), "set", theme_id], check=False)
+            if force_mode:
+                subprocess.run([str(HYPRTHEME_BIN), "sync-mode", force_mode], check=False)
+            GLib.idle_add(self._after_applied, theme_id)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _after_applied(self, theme_id: str) -> bool:
+        self.active_id = theme_id
+        self.overrides = read_overrides()
+        self._populate_cards()
+        self.status_label.set_text(f"Активна тема: {theme_id} (применено ко всему окружению)")
+        return False
+
+
+class HyprthemeApp(Adw.Application):
+    def __init__(self) -> None:
+        super().__init__(application_id="com.vxxvvxxv.hyprtheme", flags=Gio.ApplicationFlags.FLAGS_NONE)
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.PREFER_DARK)
+
+    def do_startup(self) -> None:
+        Adw.Application.do_startup(self)
+        provider = Gtk.CssProvider()
+        provider.load_from_string(APP_CSS)
+        display = Gdk.Display.get_default()
+        if display:
+            Gtk.StyleContext.add_provider_for_display(
+                display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
+
+    def do_activate(self) -> None:
+        win = self.props.active_window
+        if not win:
+            win = HyprthemeWindow(self)
+        win.present()
+
+
+def toggle_if_running() -> None:
+    """Clicking the Waybar applet icon while open toggles (closes) the window."""
+    if PID_FILE.is_file():
+        try:
+            old_pid = int(PID_FILE.read_text().strip())
+            if old_pid != os.getpid():
+                os.kill(old_pid, 0)
+                os.kill(old_pid, signal.SIGTERM)
+                PID_FILE.unlink(missing_ok=True)
+                sys.exit(0)
+        except ProcessLookupError:
+            PID_FILE.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    PID_FILE.write_text(str(os.getpid()))
+
+
+def main() -> None:
+    toggle_if_running()
+    try:
+        app = HyprthemeApp()
+        app.run(sys.argv)
+    finally:
+        PID_FILE.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    main()

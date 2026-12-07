@@ -1,0 +1,1441 @@
+#!/usr/bin/env python3
+"""
+hyprtheme — Declarative Desktop Theme Engine & Switcher for Hyprland 0.57+
+Supports live zero-logout switching across:
+  Hyprland (Lua API + Hyprspace), Waybar (CSS + layout), Foot 1.26+, Wofi,
+  SwayNC, SwayOSD, Hyprlock, Hyprpaper (with procedural Cairo wallpapers),
+  LazyVim (live fs_event reload), and GTK/Qt dark/light color-scheme.
+
+Extensibility:
+  Drop a new `<id>.json` into `~/.config/hyprtheme/themes/` (or run `hyprtheme new <id>`)
+  and it automatically appears in the GTK4 Applet, Wofi menu, and CLI.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import glob
+import json
+import math
+import os
+import pwd
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+THEMES_DIR = HOME / ".config" / "hyprtheme" / "themes"
+STATE_DIR = HOME / ".local" / "state" / "hyprtheme"
+CURRENT_DIR = STATE_DIR / "current"
+OVERRIDES_FILE = STATE_DIR / "overrides.json"
+CACHE_WALL_DIR = HOME / ".cache" / "hyprtheme" / "wallpapers"
+DEFAULT_THEME_ID = "catppuccin-mocha"
+
+
+def is_valid_hex_color(val: str) -> bool:
+    s = strip_hash(val.strip())
+    return len(s) == 6 and all(ch in "0123456789abcdef" for ch in s)
+
+
+def load_overrides() -> dict:
+    base = {
+        "global": {
+            "smart_single_border": False,
+            "oled_bar_safe": False,
+        },
+        "themes": {},
+    }
+    if OVERRIDES_FILE.is_file():
+        try:
+            raw = json.loads(OVERRIDES_FILE.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                if isinstance(raw.get("global"), dict):
+                    base["global"].update(raw["global"])
+                if isinstance(raw.get("themes"), dict):
+                    base["themes"].update(raw["themes"])
+        except Exception:
+            pass
+    return base
+
+
+def save_overrides(data: dict) -> None:
+    write_atomic(OVERRIDES_FILE, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+
+
+def apply_user_overrides(theme: dict, parent_id: str, overrides: dict | None = None) -> dict:
+    ov = overrides if overrides is not None else load_overrides()
+    t = copy.deepcopy(theme)
+    g = ov.get("global", {})
+    t["_smart_single_border"] = bool(g.get("smart_single_border", False))
+    t["_oled_bar_safe"] = bool(g.get("oled_bar_safe", False))
+
+    themes_ov = ov.get("themes", {})
+    tov = themes_ov.get(parent_id) or themes_ov.get(t["id"]) or {}
+    bmode = tov.get("border_mode", "default")
+    bcol = str(tov.get("border_color", "")).strip()
+
+    if bmode == "none":
+        t["hypr"]["border_size"] = 0
+    elif bmode == "color" and is_valid_hex_color(bcol):
+        norm_hex = "#" + strip_hash(bcol)
+        t["hypr"]["border_size"] = max(1, int(t["hypr"].get("border_size", 1)))
+        t["hypr"]["active_border_colors"] = [hypr_rgba(norm_hex, 0.95)]
+        t["colors"]["border_active"] = norm_hex
+    return t
+
+
+def strip_hash(hex_color: str) -> str:
+    return hex_color.lstrip("#").lower()
+
+
+def hex_to_rgb_floats(hex_color: str) -> tuple[float, float, float]:
+    h = strip_hash(hex_color)
+    return (int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0)
+
+
+def hex_to_rgba_css(hex_color: str, alpha: float) -> str:
+    h = strip_hash(hex_color)
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return f"rgba({r}, {g}, {b}, {alpha:.2f})"
+
+
+def hypr_rgba(hex_color: str, alpha_float: float = 1.0) -> str:
+    h = strip_hash(hex_color)
+    a = max(0, min(255, round(alpha_float * 255)))
+    return f"rgba({h}{a:02x})"
+
+
+def load_all_themes(include_hidden: bool = False) -> list[dict]:
+    themes: list[dict] = []
+    if not THEMES_DIR.is_dir():
+        return themes
+    for p in sorted(THEMES_DIR.glob("*.json")):
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            data.setdefault("id", p.stem)
+            data["_path"] = str(p)
+            if not include_hidden and data.get("hidden", False):
+                continue
+            themes.append(data)
+        except Exception as exc:
+            print(f"Warning: failed to parse {p}: {exc}", file=sys.stderr)
+    themes.sort(key=lambda t: (t.get("order", 999), t.get("name", t["id"])))
+    return themes
+
+
+def load_theme_by_id(theme_id: str) -> dict:
+    p = THEMES_DIR / f"{theme_id}.json"
+    if not p.is_file():
+        for cand in load_all_themes(include_hidden=True):
+            if cand["id"] == theme_id:
+                return cand
+        raise FileNotFoundError(f"Тема '{theme_id}' не найдена в {THEMES_DIR}")
+    data = json.loads(p.read_text(encoding="utf-8"))
+    data.setdefault("id", p.stem)
+    data["_path"] = str(p)
+    return data
+
+
+def get_current_state() -> dict:
+    st = STATE_DIR / "state.json"
+    if st.is_file():
+        try:
+            return json.loads(st.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {"id": DEFAULT_THEME_ID, "effective_id": DEFAULT_THEME_ID, "mode": "dark"}
+
+
+def detect_darkman_mode() -> str:
+    try:
+        out = subprocess.check_output(
+            ["darkman", "get"], text=True, stderr=subprocess.DEVNULL, timeout=2
+        ).strip()
+        if out in ("light", "dark"):
+            return out
+    except Exception:
+        pass
+    return "dark"
+
+
+def resolve_effective_theme(theme: dict, mode_override: str | None = None) -> tuple[dict, str]:
+    """If a theme defines adaptive day/night variants, pick the right variant."""
+    adaptive = theme.get("adaptive")
+    if not adaptive:
+        mode = "light" if theme.get("is_light", False) else "dark"
+        return theme, mode
+
+    mode = mode_override or detect_darkman_mode()
+    target_id = adaptive.get("light" if mode == "light" else "dark")
+    if target_id and target_id != theme["id"]:
+        try:
+            eff = load_theme_by_id(target_id)
+            return eff, mode
+        except FileNotFoundError:
+            pass
+    return theme, mode
+
+
+def ensure_wallpaper(theme: dict) -> Path:
+    """Return path to theme wallpaper (custom file or procedurally rendered 3.2K PNG)."""
+    custom = theme.get("wallpaper")
+    if custom:
+        cp = Path(os.path.expanduser(custom))
+        if cp.is_file():
+            return cp
+
+    CACHE_WALL_DIR.mkdir(parents=True, exist_ok=True)
+    out_png = CACHE_WALL_DIR / f"{theme['id']}.png"
+    if out_png.is_file():
+        return out_png
+
+    style = theme.get("wallpaper_style", "aura")
+    c = theme["colors"]
+    try:
+        import cairo
+
+        W, H = 3200, 2000
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
+        ctx = cairo.Context(surf)
+
+        bg_r, bg_g, bg_b = hex_to_rgb_floats(c["bg"])
+        sf_r, sf_g, sf_b = hex_to_rgb_floats(c["surface"])
+        a1_r, a1_g, a1_b = hex_to_rgb_floats(c["accent1"])
+        a2_r, a2_g, a2_b = hex_to_rgb_floats(c["accent2"])
+
+        # Base gradient
+        base_grad = cairo.LinearGradient(0, 0, W, H)
+        base_grad.add_color_stop_rgb(0.0, bg_r, bg_g, bg_b)
+        base_grad.add_color_stop_rgb(0.55, (bg_r * 3 + sf_r) / 4, (bg_g * 3 + sf_g) / 4, (bg_b * 3 + sf_b) / 4)
+        base_grad.add_color_stop_rgb(1.0, bg_r * 0.85, bg_g * 0.85, bg_b * 0.85)
+        ctx.set_source(base_grad)
+        ctx.paint()
+
+        if style == "brutalist":
+            # Pure OLED black/zinc with subtle Swiss dot matrix & single signal crosshair
+            ctx.set_source_rgb(bg_r * 0.5, bg_g * 0.5, bg_b * 0.5)
+            ctx.paint()
+            bi_r, bi_g, bi_b = hex_to_rgb_floats(c["border_inactive"])
+            ctx.set_source_rgba(bi_r, bi_g, bi_b, 0.42)
+            step = 80
+            for x in range(step, W, step):
+                for y in range(step, H, step):
+                    ctx.arc(x, y, 1.6, 0, math.tau)
+                    ctx.fill()
+            # Subtle signal orange corner reticle
+            ctx.set_source_rgba(a1_r, a1_g, a1_b, 0.75)
+            ctx.set_line_width(2.0)
+            cx, cy = W - 320, H - 240
+            ctx.move_to(cx - 28, cy)
+            ctx.line_to(cx + 28, cy)
+            ctx.move_to(cx, cy - 28)
+            ctx.line_to(cx, cy + 28)
+            ctx.stroke()
+
+        elif style == "hud":
+            # Tactical sci-fi grid + subtle holo arcs
+            ctx.set_source_rgba(a1_r, a1_g, a1_b, 0.055)
+            ctx.set_line_width(1.0)
+            for x in range(0, W, 100):
+                ctx.move_to(x, 0)
+                ctx.line_to(x, H)
+            for y in range(0, H, 100):
+                ctx.move_to(0, y)
+                ctx.line_to(W, y)
+            ctx.stroke()
+
+            for rad, alpha in [(420, 0.14), (640, 0.09), (860, 0.05)]:
+                ctx.set_source_rgba(a1_r, a1_g, a1_b, alpha)
+                ctx.set_line_width(2.0)
+                ctx.arc(W * 0.5, H * 0.52, rad, -0.35 * math.pi, 0.35 * math.pi)
+                ctx.stroke()
+                ctx.arc(W * 0.5, H * 0.52, rad, 0.65 * math.pi, 1.35 * math.pi)
+                ctx.stroke()
+
+            glow = cairo.RadialGradient(W * 0.5, H * 0.52, 20, W * 0.5, H * 0.52, 950)
+            glow.add_color_stop_rgba(0.0, a1_r, a1_g, a1_b, 0.14)
+            glow.add_color_stop_rgba(0.6, a2_r, a2_g, a2_b, 0.04)
+            glow.add_color_stop_rgba(1.0, bg_r, bg_g, bg_b, 0.0)
+            ctx.set_source(glow)
+            ctx.paint()
+
+        elif style in ("waves", "forest"):
+            # Layered organic ink/mountain ridges + soft moon/sun glow
+            moon_x, moon_y = W * 0.74, H * 0.28
+            orb = cairo.RadialGradient(moon_x, moon_y, 30, moon_x, moon_y, 620)
+            orb.add_color_stop_rgba(0.0, a1_r, a1_g, a1_b, 0.24)
+            orb.add_color_stop_rgba(0.45, a2_r, a2_g, a2_b, 0.09)
+            orb.add_color_stop_rgba(1.0, bg_r, bg_g, bg_b, 0.0)
+            ctx.set_source(orb)
+            ctx.paint()
+
+            layers = 5
+            for i in range(layers):
+                frac = i / (layers - 1)
+                y_base = H * (0.48 + frac * 0.38)
+                amp = 95 - i * 12
+                freq = 0.0018 + i * 0.00045
+                phase = i * 1.35
+                ctx.move_to(0, H)
+                ctx.line_to(0, y_base)
+                for x in range(0, W + 32, 32):
+                    y = (
+                        y_base
+                        + math.sin(x * freq + phase) * amp
+                        + math.cos(x * freq * 2.1 - phase) * (amp * 0.38)
+                    )
+                    ctx.line_to(x, y)
+                ctx.line_to(W, H)
+                ctx.close_path()
+                mix = 0.28 * (1.0 - frac)
+                ctx.set_source_rgba(
+                    bg_r * (1 - mix) + sf_r * mix,
+                    bg_g * (1 - mix) + sf_g * mix,
+                    bg_b * (1 - mix) + sf_b * mix,
+                    0.92,
+                )
+                ctx.fill()
+
+        else:
+            # Default "aura": smooth radial ambient light pools (ideal for Glassmorphism & Neon)
+            pools = [
+                (W * 0.22, H * 0.26, 1250, a1_r, a1_g, a1_b, 0.26),
+                (W * 0.78, H * 0.74, 1350, a2_r, a2_g, a2_b, 0.22),
+                (W * 0.62, H * 0.22, 950, a2_r, a2_g, a2_b, 0.14),
+            ]
+            for px, py, rad, r, g, b, al in pools:
+                rg = cairo.RadialGradient(px, py, 40, px, py, rad)
+                rg.add_color_stop_rgba(0.0, r, g, b, al)
+                rg.add_color_stop_rgba(0.55, r, g, b, al * 0.35)
+                rg.add_color_stop_rgba(1.0, bg_r, bg_g, bg_b, 0.0)
+                ctx.set_source(rg)
+                ctx.paint()
+
+        surf.write_to_png(str(out_png))
+        return out_png
+    except Exception:
+        fallback = HOME / ".config" / "backgrounds" / "car-with-full-moon-background.jpg"
+        return fallback
+
+
+def write_atomic(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(content, encoding="utf-8")
+    tmp.replace(path)
+
+
+def generate_hypr_lua(theme: dict) -> str:
+    c = theme["colors"]
+    h = theme["hypr"]
+    b = h["blur"]
+    s = h["shadow"]
+    ov = theme.get("overview", {})
+
+    act_colors = h.get("active_border_colors") or [
+        hypr_rgba(c["border_active"], 0.93),
+        hypr_rgba(c["accent2"], 0.88),
+    ]
+    act_angle = h.get("active_border_angle", 45)
+    inact_col = h.get("inactive_border_rgba") or hypr_rgba(c["border_inactive"], 0.72)
+
+    if len(act_colors) == 1:
+        active_border_lua = f'"{act_colors[0]}"'
+    else:
+        joined = ", ".join(f'"{col}"' for col in act_colors)
+        active_border_lua = f"{{ colors = {{ {joined} }}, angle = {act_angle} }}"
+
+    curves_lines = []
+    for name, pts in h["curves"].items():
+        curves_lines.append(
+            f'\t\t{{ name = "{name}", points = {{ {{ {pts[0]}, {pts[1]} }}, {{ {pts[2]}, {pts[3]} }} }} }},'
+        )
+
+    anim = h["animations"]
+    ba = anim.get("borderangle", {"enabled": False})
+    ba_enabled = "true" if ba.get("enabled") else "false"
+    ba_speed_desktop = ba.get("speed_desktop", 90)
+    ba_speed_laptop = ba.get("speed_laptop", 25)
+
+    ov_panel = ov.get("panelColor") or hypr_rgba(c["bg"], 0.88)
+    ov_pborder = ov.get("panelBorderColor") or hypr_rgba(c["accent1"], 0.85)
+    ov_ws_act_bg = ov.get("workspaceActiveBackground") or hypr_rgba(c["surface"], 0.85)
+    ov_ws_in_bg = ov.get("workspaceInactiveBackground") or hypr_rgba(c["bg"], 0.68)
+    ov_ws_act_bd = ov.get("workspaceActiveBorder") or hypr_rgba(c["accent1"], 0.93)
+    ov_ws_in_bd = ov.get("workspaceInactiveBorder") or hypr_rgba(c["border_inactive"], 0.55)
+
+    cursor_theme = theme.get("cursor_theme", "catppuccin-mocha-dark-cursors")
+    cursor_size = int(theme.get("cursor_size", 24))
+
+    return f"""-- Auto-generated by hyprtheme ({theme['id']}: {theme['name']})
+return {{
+\tid = "{theme['id']}",
+\tname = "{theme['name']}",
+\tcursor_theme = "{cursor_theme}",
+\tcursor_size = {cursor_size},
+\tlayer_blur = {"true" if h.get("layer_blur", True) else "false"},
+\tinstant_wofi = {"true" if h.get("instant_wofi", False) else "false"},
+\tsmart_single_border = {"true" if theme.get("_smart_single_border", False) else "false"},
+\tgeneral = {{
+\t\tgaps_in = {h['gaps_in']},
+\t\tgaps_out = {h['gaps_out']},
+\t\tgaps_in_laptop = {h.get('gaps_in_laptop', h['gaps_in'])},
+\t\tgaps_out_laptop = {h.get('gaps_out_laptop', h['gaps_out'])},
+\t\tborder_size = {h['border_size']},
+\t\tresize_on_border = {"true" if h.get("resize_on_border", False) else "false"},
+\t\tactive_border = {active_border_lua},
+\t\tinactive_border = "{inact_col}",
+\t}},
+\tdecoration = {{
+\t\trounding = {h['rounding']},
+\t\trounding_power = {h.get('rounding_power', 2.0)},
+\t\tactive_opacity = {h.get('active_opacity', 1.0)},
+\t\tinactive_opacity = {h.get('inactive_opacity', 1.0)},
+\t\tdim_inactive = {"true" if h.get("dim_inactive", False) else "false"},
+\t\tdim_strength = {h.get("dim_strength", 0.08)},
+\t\tblur = {{
+\t\t\tenabled = {"true" if b.get("enabled", True) else "false"},
+\t\t\tsize = {b.get("size", 5)},
+\t\t\tpasses = {b.get("passes", 2)},
+\t\t\tpasses_laptop = {b.get("passes_laptop", b.get("passes", 2))},
+\t\t\tvibrancy = {b.get("vibrancy", 0.17)},
+\t\t\tnoise = {b.get("noise", 0.0)},
+\t\t\tcontrast = {b.get("contrast", 1.0)},
+\t\t\tbrightness = {b.get("brightness", 1.0)},
+\t\t}},
+\t\tshadow = {{
+\t\t\tenabled = {"true" if s.get("enabled", True) else "false"},
+\t\t\trange = {s.get("range", 12)},
+\t\t\trender_power = {s.get("render_power", 3)},
+\t\t\tcolor = "{s.get('color', 'rgba(11111bee)')}",
+\t\t\tcolor_inactive = "{s.get('color_inactive', s.get('color', 'rgba(11111baa)'))}",
+\t\t}},
+\t}},
+\tcurves = {{
+{chr(10).join(curves_lines)}
+\t}},
+\tanimations = {{
+\t\tglobal = {{ speed = {anim['global']['speed']}, bezier = "{anim['global']['bezier']}" }},
+\t\tborder = {{ speed = {anim['border']['speed']}, bezier = "{anim['border']['bezier']}" }},
+\t\tborderangle = {{ enabled = {ba_enabled}, speed_desktop = {ba_speed_desktop}, speed_laptop = {ba_speed_laptop} }},
+\t\twindows = {{ speed = {anim['windows']['speed']}, bezier = "{anim['windows']['bezier']}", style = "{anim['windows'].get('style', 'slide')}" }},
+\t\twindowsIn = {{ speed = {anim['windowsIn']['speed']}, bezier = "{anim['windowsIn']['bezier']}", style = "{anim['windowsIn'].get('style', 'popin 87%')}" }},
+\t\twindowsOut = {{ speed = {anim['windowsOut']['speed']}, bezier = "{anim['windowsOut']['bezier']}", style = "{anim['windowsOut'].get('style', 'popin 90%')}" }},
+\t\tfade = {{ speed = {anim['fade']['speed']}, bezier = "{anim['fade']['bezier']}" }},
+\t\tlayersIn = {{ speed = {anim['layersIn']['speed']}, bezier = "{anim['layersIn']['bezier']}", style = "{anim['layersIn'].get('style', 'fade')}" }},
+\t\tlayersOut = {{ speed = {anim['layersOut']['speed']}, bezier = "{anim['layersOut']['bezier']}", style = "{anim['layersOut'].get('style', 'fade')}" }},
+\t\tworkspaces = {{ speed = {anim['workspaces']['speed']}, bezier = "{anim['workspaces']['bezier']}", style = "{anim['workspaces'].get('style', 'slide')}" }},
+\t}},
+\toverview = {{
+\t\tpanelColor = "{ov_panel}",
+\t\tpanelBorderColor = "{ov_pborder}",
+\t\tworkspaceActiveBackground = "{ov_ws_act_bg}",
+\t\tworkspaceInactiveBackground = "{ov_ws_in_bg}",
+\t\tworkspaceActiveBorder = "{ov_ws_act_bd}",
+\t\tworkspaceInactiveBorder = "{ov_ws_in_bd}",
+\t\tpanelBorderWidth = {ov.get("panelBorderWidth", 2)},
+\t}},
+}}
+"""
+
+
+def generate_waybar_files(theme: dict, parent_theme: dict) -> tuple[str, str]:
+    c = theme["colors"]
+    h = theme["hypr"]
+    wb = theme.get("waybar", {})
+    style_kind = wb.get("style", "islands")
+    font = wb.get("font", "JetBrainsMono Nerd Font")
+    glass_alpha = float(wb.get("alpha", 0.86))
+    bar_bg_rgba = hex_to_rgba_css(c.get("mantle", c["bg"]), glass_alpha)
+    surf_rgba = hex_to_rgba_css(c["surface"], min(1.0, glass_alpha + 0.08))
+    border_rgba = hex_to_rgba_css(c["border_active"], float(wb.get("border_alpha", 0.30)))
+    inact_border_rgba = hex_to_rgba_css(c["border_inactive"], 0.65)
+
+    # Workspace icons / formatting in waybar-theme.jsonc
+    ws_cfg: dict = {"all-outputs": False}
+    if style_kind == "flat-kanji":
+        ws_cfg["format"] = "{icon}"
+        ws_cfg["format-icons"] = {
+            "1": "一", "2": "二", "3": "三", "4": "四", "5": "五",
+            "6": "六", "7": "七", "8": "八", "9": "九", "10": "十",
+            "default": "·",
+        }
+    elif style_kind in ("brutalist", "hud"):
+        ws_cfg["format"] = "{icon}"
+        prefix, suffix = ("[", "]") if style_kind == "hud" else ("", "")
+        ws_cfg["format-icons"] = {
+            str(i): f"{prefix}{i:02d}{suffix}" for i in range(1, 11)
+        }
+
+    theme_jsonc = json.dumps(
+        {
+            "hyprland/workspaces": ws_cfg,
+            "custom/theme": {
+                "format": "󰏘",
+                "tooltip": True,
+                "tooltip-format": f"Тема: {parent_theme['name']} (ЛКМ — апплет тем, ПКМ — быстрый список)",
+                "on-click": "~/.local/bin/hyprtheme gui",
+                "on-click-right": "~/.local/bin/hyprtheme menu",
+            },
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+
+    common_states = f"""
+#battery.charging, #battery.plugged {{ color: {c['ok']}; }}
+#battery.warning:not(.charging) {{ color: {c['warn']}; }}
+#battery.critical:not(.charging) {{ color: {c['urgent']}; }}
+#pulseaudio.muted, #network.disconnected {{ color: {c['subtext']}; opacity: 0.7; }}
+#custom-theme {{ color: {c['accent1']}; padding: 2px 9px 2px 7px; }}
+#custom-expand {{ padding: 2px 7px 2px 6px; color: {c['subtext']}; }}
+#network {{ padding: 2px 10px 2px 8px; }}
+#language {{ padding: 2px 7px; color: {c['accent2']}; font-weight: 700; }}
+#clock {{ padding: 2px 10px 2px 8px; color: {c['text']}; }}
+#tray {{ padding: 2px 6px; }}
+#temperature {{ color: {c['subtext']}; }}
+"""
+
+    if style_kind == "flat-kanji":
+        css = f"""/* Waybar: Editorial Full-Width Strip ({theme['name']}) */
+* {{
+    font-family: "{font}", "CaskaydiaCove Nerd Font", "Symbols Nerd Font", sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    min-height: 0;
+    border: none;
+    box-shadow: none;
+}}
+window#waybar {{
+    background: {bar_bg_rgba};
+    color: {c['text']};
+    border-bottom: 1px solid {c['surface']};
+}}
+.modules-left, .modules-center, .modules-right {{
+    background: transparent;
+    padding: 0 6px;
+    margin: 0;
+}}
+#workspaces button {{
+    background: transparent;
+    color: {c['subtext']};
+    padding: 4px 10px;
+    margin: 0;
+    border-radius: 0;
+    font-weight: 700;
+    transition: all 0.18s ease;
+}}
+#workspaces button.active {{
+    background: {c['surface']};
+    color: {c['text']};
+    box-shadow: inset 0 -2px 0 {c['accent1']};
+}}
+#workspaces button.urgent {{ background: {c['urgent']}; color: {c['bg']}; }}
+#workspaces button:hover {{ background: {c['surface']}; color: {c['accent1']}; }}
+#window {{ color: {c['subtext']}; font-weight: 500; }}
+#custom-expand, #tray, #temperature, #network, #pulseaudio, #battery, #language, #custom-theme, #clock {{
+    padding: 4px 8px;
+    margin: 0 1px;
+    border-radius: 4px;
+    color: {c['text']};
+    transition: background-color 0.18s ease, color 0.18s ease;
+}}
+{common_states}
+#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
+    background: {c['surface']};
+    color: {c['accent1']};
+}}
+"""
+    elif style_kind == "shelf":
+        margin_x = max(8, h.get("gaps_out_laptop", 10))
+        css = f"""/* Waybar: Warm Matte Shelf ({theme['name']}) */
+* {{
+    font-family: "{font}", "CaskaydiaCove Nerd Font", "Symbols Nerd Font", sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    min-height: 0;
+    border: none;
+    box-shadow: none;
+}}
+window#waybar {{
+    background: transparent;
+    color: {c['text']};
+}}
+window#waybar > box {{
+    background: {c['bg']};
+    border: 1px solid {c['border_inactive']};
+    border-radius: 8px;
+    margin: 5px {margin_x}px 2px {margin_x}px;
+    padding: 3px 6px;
+}}
+#workspaces button {{
+    background: transparent;
+    color: {c['subtext']};
+    padding: 2px 9px;
+    margin: 0 1px;
+    border-radius: 6px;
+    font-weight: 700;
+    transition: all 0.2s ease;
+}}
+#workspaces button.active {{ background: {c['accent1']}; color: {c['bg']}; }}
+#workspaces button.urgent {{ background: {c['urgent']}; color: {c['bg']}; }}
+#workspaces button:hover {{ background: {c['surface']}; color: {c['text']}; }}
+#window {{ color: {c['subtext']}; font-weight: 500; }}
+#custom-expand, #tray, #temperature, #network, #pulseaudio, #battery, #language, #custom-theme, #clock {{
+    background: {c['surface']};
+    padding: 2px 8px;
+    margin: 0 2px;
+    border-radius: 6px;
+    color: {c['text']};
+    transition: background-color 0.2s ease, color 0.2s ease;
+}}
+{common_states}
+#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
+    background: {c['border_inactive']};
+    color: {c['accent1']};
+}}
+"""
+    elif style_kind == "brutalist":
+        css = f"""/* Waybar: Swiss Brutalist Telemetry Grid ({theme['name']}) */
+* {{
+    font-family: "{font}", "JetBrainsMono Nerd Font", "Symbols Nerd Font", monospace;
+    font-size: 12.5px;
+    font-weight: 600;
+    min-height: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+}}
+window#waybar {{
+    background: #000000;
+    color: {c['text']};
+    border-bottom: 1px solid {c['border_inactive']};
+}}
+#workspaces button {{
+    background: transparent;
+    color: {c['subtext']};
+    padding: 4px 10px;
+    margin: 0;
+    border-right: 1px solid {c['surface']};
+    font-weight: 800;
+}}
+#workspaces button.active {{ background: {c['accent1']}; color: #000000; }}
+#workspaces button.urgent {{ background: {c['urgent']}; color: #000000; }}
+#workspaces button:hover {{ background: {c['surface']}; color: {c['text']}; }}
+#window {{ color: {c['subtext']}; }}
+#custom-expand, #tray, #temperature, #network, #pulseaudio, #battery, #language, #custom-theme, #clock {{
+    padding: 4px 9px;
+    margin: 0;
+    border-left: 1px solid {c['border_inactive']};
+    color: {c['text']};
+}}
+{common_states}
+#clock {{ background: {c['surface']}; padding: 4px 11px; }}
+#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
+    background: {c['accent1']};
+    color: #000000;
+}}
+"""
+    elif style_kind == "hud":
+        margin_x = h.get("gaps_out_laptop", 14)
+        css = f"""/* Waybar: Cyberpunk Tactical HUD ({theme['name']}) */
+* {{
+    font-family: "{font}", "SpaceMono Nerd Font", "JetBrainsMono Nerd Font", "Symbols Nerd Font", monospace;
+    font-size: 12.5px;
+    font-weight: 700;
+    min-height: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+}}
+window#waybar {{ background: transparent; color: {c['text']}; }}
+.modules-left, .modules-center, .modules-right {{
+    background: {bar_bg_rgba};
+    border-bottom: 1px solid {border_rgba};
+    padding: 2px 6px;
+    margin-top: 6px;
+    margin-bottom: 2px;
+}}
+.modules-left {{ margin-left: {margin_x}px; border-left: 3px solid {c['accent2']}; }}
+.modules-center {{ padding: 2px 12px; }}
+.modules-right {{ margin-right: {margin_x}px; border-right: 3px solid {c['accent2']}; }}
+window#waybar.empty .modules-center {{ background: transparent; border-color: transparent; }}
+#workspaces button {{
+    background: transparent;
+    color: {c['subtext']};
+    padding: 2px 8px;
+    margin: 0 1px;
+}}
+#workspaces button.active {{
+    background: {hex_to_rgba_css(c['accent1'], 0.18)};
+    color: {c['accent1']};
+    box-shadow: inset 0 2px 0 {c['accent2']};
+}}
+#workspaces button.urgent {{ background: {c['urgent']}; color: {c['bg']}; }}
+#workspaces button:hover {{ background: {c['surface']}; color: {c['accent2']}; }}
+#window {{ color: {c['accent1']}; }}
+#custom-expand, #tray, #temperature, #network, #pulseaudio, #battery, #language, #custom-theme, #clock {{
+    padding: 2px 8px;
+    margin: 0 1px;
+    color: {c['text']};
+}}
+{common_states}
+#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
+    background: {hex_to_rgba_css(c['accent1'], 0.18)};
+    color: {c['accent2']};
+}}
+"""
+    else:
+        # "islands" — 3 Floating Capsules (Glassmorphism / Catppuccin / Neon / Oxocarbon / Solar)
+        rad = max(8, min(15, h["rounding"]))
+        inner_rad = max(6, rad - 3)
+        margin_x = h.get("gaps_out_laptop", h["gaps_out"])
+        active_ws_style = wb.get("active_ws_style", "pill")
+        if active_ws_style == "laser":
+            act_ws_css = f"""
+    background: {c['surface']};
+    color: {c['accent1']};
+    box-shadow: inset 0 -2px 0 {c['accent2']};"""
+        elif active_ws_style == "gradient":
+            act_ws_css = f"""
+    background: linear-gradient(135deg, {c['accent1']}, {c['accent2']});
+    color: {c['bg']};"""
+        else:
+            act_ws_css = f"""
+    background: {c['accent1']};
+    color: {c['bg']};"""
+
+        css = f"""/* Waybar: 3 Floating Islands ({theme['name']}) */
+* {{
+    font-family: "{font}", "JetBrainsMono Nerd Font", "CaskaydiaCove Nerd Font", "Symbols Nerd Font", sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    min-height: 0;
+    border: none;
+    box-shadow: none;
+}}
+window#waybar {{
+    background: transparent;
+    color: {c['text']};
+}}
+.modules-left, .modules-center, .modules-right {{
+    background: {bar_bg_rgba};
+    border: 1px solid {border_rgba};
+    border-radius: {rad}px;
+    padding: 3px 5px;
+    margin-top: 6px;
+    margin-bottom: 2px;
+}}
+.modules-left {{ margin-left: {margin_x}px; }}
+.modules-center {{ padding: 3px 12px; border-color: {inact_border_rgba}; }}
+.modules-right {{ margin-right: {margin_x}px; }}
+window#waybar.empty .modules-center {{
+    background: transparent;
+    border-color: transparent;
+}}
+#workspaces button {{
+    background: transparent;
+    color: {c['subtext']};
+    font-weight: 700;
+    font-size: 13px;
+    padding: 2px 9px;
+    margin: 0 1px;
+    border-radius: {inner_rad}px;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}}
+#workspaces button.active {{{act_ws_css}
+}}
+#workspaces button.urgent {{ background: {c['urgent']}; color: {c['bg']}; }}
+#workspaces button:hover {{ background: {surf_rgba}; color: {c['text']}; }}
+#window {{ color: {c['subtext']}; font-weight: 500; }}
+#custom-expand, #tray, #temperature, #network, #pulseaudio, #battery, #language, #custom-theme, #clock {{
+    padding: 2px 8px;
+    margin: 0 1px;
+    border-radius: {inner_rad}px;
+    color: {c['text']};
+    transition: background-color 0.2s ease, color 0.2s ease;
+}}
+{common_states}
+#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
+    background: {surf_rgba};
+    color: {c['accent1']};
+}}
+"""
+    if theme.get("_oled_bar_safe", False) and not theme.get("is_light", False):
+        css += f"""
+/* OLED-Safe Top Bar Protection */
+window#waybar,
+window#waybar > box,
+.modules-left,
+.modules-center,
+.modules-right {{
+    border-color: transparent;
+    border-bottom: none;
+    border-left-color: transparent;
+    border-right-color: transparent;
+}}
+#workspaces button,
+#custom-expand, #tray, #temperature, #network, #pulseaudio, #battery, #language, #custom-theme, #clock {{
+    border-left-color: transparent;
+    border-right-color: transparent;
+}}
+#workspaces button.active {{
+    background: {c['surface']};
+    color: {c['accent1']};
+    box-shadow: inset 0 -2px 0 {hex_to_rgba_css(c['accent1'], 0.55)};
+}}
+"""
+    return css, theme_jsonc
+
+
+def generate_wofi_css(theme: dict) -> str:
+    c = theme["colors"]
+    h = theme["hypr"]
+    rad = 0 if h.get("rounding_power", 2.0) == 1.0 else h["rounding"]
+    inner_rad = max(0, rad - 4)
+    alpha = 0.84 if h["blur"].get("enabled", True) else 0.98
+    bg_rgba = hex_to_rgba_css(c["bg"], alpha)
+    sel_rgba = hex_to_rgba_css(c["accent1"], 0.18)
+
+    return f"""/* Auto-generated Wofi theme: {theme['name']} */
+* {{
+    font-family: "JetBrainsMono Nerd Font", "CaskaydiaCove Nerd Font", monospace;
+    font-size: 15px;
+    outline: none;
+    box-shadow: none;
+}}
+window {{
+    margin: 0;
+    padding: 10px;
+    border: {max(1, h['border_size'])}px solid {c['border_active']};
+    border-radius: {rad}px;
+    background-color: {bg_rgba};
+}}
+#outer-box {{
+    margin: 4px;
+    padding: 6px;
+    background-color: transparent;
+}}
+#inner-box, #scroll {{
+    margin: 2px 0;
+    padding: 4px;
+    background-color: transparent;
+}}
+#input {{
+    margin: 4px 8px 10px 8px;
+    padding: 9px 12px;
+    border: 1px solid {c['border_inactive']};
+    border-radius: {inner_rad}px;
+    color: {c['text']};
+    background-color: {c['surface']};
+}}
+#input:focus {{
+    border-color: {c['accent1']};
+}}
+#input image {{
+    color: {c['accent1']};
+    margin-right: 8px;
+}}
+#entry {{
+    padding: 7px 10px;
+    margin: 2px 4px;
+    border-radius: {inner_rad}px;
+    background-color: transparent;
+}}
+#text {{
+    margin: 0 4px;
+    color: {c['text']};
+}}
+#entry:selected {{
+    background-color: {sel_rgba};
+    border-left: 3px solid {c['accent1']};
+}}
+#entry:selected #text {{
+    color: {c['accent1']};
+    font-weight: 700;
+}}
+"""
+
+
+def generate_swaync_swayosd_css(theme: dict) -> tuple[str, str]:
+    c = theme["colors"]
+    h = theme["hypr"]
+    rad = 0 if h.get("rounding_power", 2.0) == 1.0 else min(14, h["rounding"])
+    alpha = 0.85 if h["blur"].get("enabled", True) else 0.97
+    bg_rgba = hex_to_rgba_css(c["bg"], alpha)
+    surf_rgba = hex_to_rgba_css(c["surface"], min(1.0, alpha + 0.08))
+    sh = strip_hash(c["surface"])
+    surf_rgb_csv = f"{int(sh[0:2], 16)}, {int(sh[2:4], 16)}, {int(sh[4:6], 16)}"
+    border_rgba = hex_to_rgba_css(c["border_active"], 0.55)
+
+    swaync = f"""/* Auto-generated SwayNC theme: {theme['name']} */
+:root {{
+    --cc-bg: {bg_rgba};
+    --noti-border-color: {border_rgba};
+    --noti-bg: {surf_rgb_csv};
+    --noti-bg-alpha: {min(1.0, alpha + 0.08):.2f};
+    --noti-bg-darker: {c['mantle']};
+    --noti-bg-hover: {c['surface']};
+    --noti-bg-focus: {hex_to_rgba_css(c['accent1'], 0.20)};
+    --text-color: {c['text']};
+    --text-color-disabled: {c['subtext']};
+    --bg-selected: {c['accent1']};
+    --border: {max(1, h['border_size'])}px solid {border_rgba};
+    --border-radius: {rad}px;
+}}
+@define-color cc-bg {bg_rgba};
+@define-color noti-border-color {border_rgba};
+@define-color noti-bg {surf_rgba};
+@define-color noti-bg-darker {c['mantle']};
+@define-color noti-bg-hover {c['surface']};
+@define-color text-color {c['text']};
+@define-color text-color-disabled {c['subtext']};
+@define-color bg-selected {c['accent1']};
+
+* {{
+    font-family: "JetBrainsMono Nerd Font", "CaskaydiaCove Nerd Font", sans-serif;
+}}
+.control-center {{
+    background: {bg_rgba};
+    border: {max(1, h['border_size'])}px solid {border_rgba};
+    border-radius: {rad}px;
+    color: {c['text']};
+    padding: 12px;
+}}
+.notification-row .notification-background .notification {{
+    background: {surf_rgba};
+    border: 1px solid {hex_to_rgba_css(c['border_active'], 0.45)};
+    border-radius: {rad}px;
+    color: {c['text']};
+    padding: 8px;
+}}
+.notification-row .notification-background .notification.critical {{
+    border-color: {c['urgent']};
+}}
+.summary {{ color: {c['text']}; font-weight: 700; }}
+.body {{ color: {c['subtext']}; }}
+.time {{ color: {c['accent2']}; }}
+button {{
+    background: {c['surface']};
+    color: {c['text']};
+    border-radius: {max(0, rad - 4)}px;
+    border: 1px solid {c['border_inactive']};
+}}
+button:hover {{
+    background: {hex_to_rgba_css(c['accent1'], 0.25)};
+    color: {c['accent1']};
+}}
+"""
+
+    swayosd = f"""/* Auto-generated SwayOSD theme: {theme['name']} */
+window#osd {{
+    background: {bg_rgba};
+    border: {max(1, h['border_size'])}px solid {hex_to_rgba_css(c['border_active'], 0.65)};
+    border-radius: {rad * 2 if rad > 0 else 0}px;
+}}
+window#osd #container {{
+    margin: 10px 18px;
+}}
+window#osd image,
+window#osd label {{
+    color: {c['text']};
+    font-family: "JetBrainsMono Nerd Font", sans-serif;
+    font-weight: 700;
+}}
+window#osd trough,
+window#osd segment {{
+    background: {c['surface']};
+    border-radius: {rad}px;
+    min-height: 7px;
+}}
+window#osd progress,
+window#osd segment.active {{
+    background: {c['accent1']};
+    border-radius: {rad}px;
+}}
+"""
+    return swaync, swayosd
+
+
+def generate_foot_ini(theme: dict, mode: str) -> str:
+    c = theme["colors"]
+    term = theme["terminal"]
+    alpha = term.get("alpha", 0.92)
+    ansi = term["ansi"]
+    fg = strip_hash(c["text"])
+    bg = strip_hash(c["bg"])
+    cur_fg = bg
+    cur_bg = strip_hash(term.get("cursor", c["accent1"]))
+    sel_bg = strip_hash(term.get("selection_bg", c["surface"]))
+    sel_fg = strip_hash(c["text"])
+
+    def block(sec: str) -> str:
+        lines = [
+            f"[{sec}]",
+            f"alpha={alpha}",
+            f"foreground={fg}",
+            f"background={bg}",
+            f"cursor={cur_fg} {cur_bg}",
+            f"selection-foreground={sel_fg}",
+            f"selection-background={sel_bg}",
+        ]
+        for i in range(8):
+            lines.append(f"regular{i}={strip_hash(ansi[i])}")
+        for i in range(8):
+            lines.append(f"bright{i}={strip_hash(ansi[8 + i])}")
+        return "\n".join(lines)
+
+    return f"""# Auto-generated Foot palette ({theme['name']})
+[main]
+initial-color-theme={'light' if mode == 'light' else 'dark'}
+
+{block('colors-dark')}
+
+{block('colors-light')}
+"""
+
+
+def broadcast_osc_to_open_terminals(theme: dict) -> None:
+    """Recolor already-open Foot / PTY terminals live via XTerm OSC 10/11/12/4."""
+    c = theme["colors"]
+    ansi = theme["terminal"]["ansi"]
+    cur_col = theme["terminal"].get("cursor", c["accent1"])
+    seq = [
+        f"\033]10;{c['text']}\007",
+        f"\033]11;{c['bg']}\007",
+        f"\033]12;{cur_col}\007",
+    ]
+    for idx, col in enumerate(ansi[:16]):
+        seq.append(f"\033]4;{idx};{col}\007")
+    payload = "".join(seq).encode("utf-8")
+
+    uid = os.getuid()
+    for pts in glob.glob("/dev/pts/[0-9]*"):
+        try:
+            st = os.stat(pts)
+            if st.st_uid == uid:
+                with open(pts, "wb", buffering=0) as f:
+                    f.write(payload)
+        except Exception:
+            pass
+
+
+def generate_hyprlock_conf(theme: dict, wallpaper: Path) -> str:
+    c = theme["colors"]
+    h = theme["hypr"]
+    font = theme.get("waybar", {}).get("font", "JetBrainsMono Nerd Font")
+    return f"""# Auto-generated Hyprlock variables ({theme['name']})
+$base = rgb({strip_hash(c['bg'])})
+$surface0 = rgb({strip_hash(c['surface'])})
+$text = rgb({strip_hash(c['text'])})
+$textAlpha = {strip_hash(c['text'])}
+$accent = rgb({strip_hash(c['accent1'])})
+$accentAlpha = {strip_hash(c['accent1'])}
+$red = rgb({strip_hash(c['urgent'])})
+$yellow = rgb({strip_hash(c['warn'])})
+$font = {font}
+$wallpaper = {wallpaper}
+$lock_rounding = {-1 if h['rounding'] > 0 else 0}
+"""
+
+
+def generate_lazygit_yml(theme: dict) -> str:
+    c = theme["colors"]
+    h = theme["hypr"]
+    sharp = (h.get("rounding", 10) == 0) or (h.get("rounding_power", 2.0) == 1.0)
+    border_type = "single" if sharp else "rounded"
+    return f"""# Auto-generated Lazygit theme ({theme['name']})
+os:
+  editPreset: "nvim-remote"
+gui:
+  nerdFontsVersion: "3"
+  border: "{border_type}"
+  theme:
+    activeBorderColor:
+      - "{c['accent1']}"
+      - bold
+    inactiveBorderColor:
+      - "{c['border_inactive']}"
+    searchingActiveBorderColor:
+      - "{c['accent2']}"
+      - bold
+    optionsTextColor:
+      - "{c['accent1']}"
+    defaultFgColor:
+      - "{c['text']}"
+    selectedLineBgColor:
+      - "{c['surface']}"
+    cherryPickedCommitBgColor:
+      - "{c['surface']}"
+    cherryPickedCommitFgColor:
+      - "{c['accent1']}"
+    unstagedChangesColor:
+      - "{c['urgent']}"
+    markedBaseCommitFgColor:
+      - "{c['accent2']}"
+    markedBaseCommitBgColor:
+      - "{c['surface']}"
+"""
+
+
+def generate_nvim_lua(theme: dict, mode: str) -> str:
+    nv = theme.get("nvim", {})
+    c = theme["colors"]
+    h = theme["hypr"]
+    scheme = nv.get("colorscheme", "catppuccin-mocha")
+    transparent = "true" if nv.get("transparent", False) else "false"
+    bg_override = nv.get("bg_override", "")
+    sharp = (h.get("rounding", 10) == 0) or (h.get("rounding_power", 2.0) == 1.0)
+    border_style = "single" if sharp else "rounded"
+    border_mode = "none" if int(h.get("border_size", 1)) == 0 else "color"
+    oled_safe = "true" if theme.get("_oled_bar_safe", False) else "false"
+    monochrome = "true" if theme["id"] == "swiss-monochrome" else "false"
+    return f"""-- Auto-generated LazyVim theme state ({theme['name']})
+return {{
+  id = "{theme['id']}",
+  colorscheme = "{scheme}",
+  background = "{'light' if mode == 'light' else 'dark'}",
+  transparent = {transparent},
+  bg_override = "{bg_override}",
+  border_style = "{border_style}",
+  border_mode = "{border_mode}",
+  oled_safe = {oled_safe},
+  monochrome = {monochrome},
+  colors = {{
+    bg = "{c['bg']}",
+    mantle = "{c['mantle']}",
+    surface = "{c['surface']}",
+    text = "{c['text']}",
+    subtext = "{c['subtext']}",
+    accent1 = "{c['accent1']}",
+    accent2 = "{c['accent2']}",
+    border_active = "{c['border_active']}",
+    border_inactive = "{c['border_inactive']}",
+    ok = "{c['ok']}",
+    warn = "{c['warn']}",
+    urgent = "{c['urgent']}",
+  }},
+}}
+"""
+
+
+def apply_theme(theme_id: str, mode_override: str | None = None, reload_apps: bool = True) -> None:
+    parent = load_theme_by_id(theme_id)
+    raw_theme, mode = resolve_effective_theme(parent, mode_override=mode_override)
+    overrides = load_overrides()
+    theme = apply_user_overrides(raw_theme, parent["id"], overrides)
+
+    CURRENT_DIR.mkdir(parents=True, exist_ok=True)
+    wallpaper = ensure_wallpaper(raw_theme)
+
+    write_atomic(CURRENT_DIR / "hypr.lua", generate_hypr_lua(theme))
+    wb_css, wb_jsonc = generate_waybar_files(theme, parent)
+    write_atomic(CURRENT_DIR / "waybar.css", wb_css)
+    write_atomic(CURRENT_DIR / "waybar-theme.jsonc", wb_jsonc)
+    write_atomic(CURRENT_DIR / "wofi.css", generate_wofi_css(theme))
+    swaync_css, swayosd_css = generate_swaync_swayosd_css(theme)
+    write_atomic(CURRENT_DIR / "swaync.css", swaync_css)
+    write_atomic(CURRENT_DIR / "swayosd.css", swayosd_css)
+    write_atomic(CURRENT_DIR / "foot.ini", generate_foot_ini(theme, mode))
+    write_atomic(CURRENT_DIR / "hyprlock.conf", generate_hyprlock_conf(theme, wallpaper))
+    write_atomic(
+        CURRENT_DIR / "hyprpaper.conf",
+        f"preload = {wallpaper}\nwallpaper = , {wallpaper}\n",
+    )
+    write_atomic(CURRENT_DIR / "nvim-theme.lua", generate_nvim_lua(theme, mode))
+    lazygit_yml_path = CURRENT_DIR / "lazygit.yml"
+    write_atomic(lazygit_yml_path, generate_lazygit_yml(theme))
+    user_lg_cfg = HOME / ".config" / "lazygit" / "config.yml"
+    try:
+        user_lg_cfg.parent.mkdir(parents=True, exist_ok=True)
+        if (
+            not user_lg_cfg.exists()
+            or user_lg_cfg.is_symlink()
+            or user_lg_cfg.stat().st_size == 0
+        ):
+            if user_lg_cfg.exists() or user_lg_cfg.is_symlink():
+                user_lg_cfg.unlink()
+            user_lg_cfg.symlink_to(lazygit_yml_path)
+    except Exception:
+        pass
+
+    write_atomic(
+        STATE_DIR / "state.json",
+        json.dumps(
+            {
+                "id": parent["id"],
+                "name": parent["name"],
+                "effective_id": theme["id"],
+                "effective_name": theme["name"],
+                "mode": mode,
+                "wallpaper": str(wallpaper),
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+    )
+
+    if not reload_apps:
+        return
+
+    # 1) Live-recolor open Foot terminals
+    broadcast_osc_to_open_terminals(theme)
+    sig = "-USR2" if mode == "light" else "-USR1"
+    subprocess.run(["pkill", sig, "-x", "foot"], check=False, stderr=subprocess.DEVNULL)
+
+    # 2) Hyprland + cursor + wallpaper
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or shutil.which("hyprctl"):
+        subprocess.run(["hyprctl", "reload"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cur_theme = theme.get("cursor_theme", "catppuccin-mocha-dark-cursors")
+        cur_size = str(theme.get("cursor_size", 24))
+        subprocess.run(
+            ["hyprctl", "setcursor", cur_theme, cur_size],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        subprocess.run(
+            ["hyprctl", "hyprpaper", "wallpaper", f",{wallpaper}"],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    # 3) Waybar (USR2 reloads both config.jsonc includes and style.css cleanly; respawn if not running)
+    if subprocess.run(["pkill", "-USR2", "-x", "waybar"], check=False, stderr=subprocess.DEVNULL).returncode != 0:
+        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or shutil.which("hyprctl"):
+            subprocess.run(
+                ["hyprctl", "dispatch", "function() hl.exec_cmd('waybar') end"],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+    # 4) SwayNC & SwayOSD
+    if shutil.which("swaync-client"):
+        subprocess.run(["swaync-client", "-rs"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if subprocess.run(["pgrep", "-x", "swayosd-server"], stdout=subprocess.DEVNULL).returncode == 0:
+        subprocess.run(["pkill", "-x", "swayosd-server"], check=False)
+        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or shutil.which("hyprctl"):
+            subprocess.run(
+                ["hyprctl", "dispatch", "function() hl.exec_cmd('swayosd-server') end"],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        else:
+            subprocess.Popen(["swayosd-server"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+    # 5) GTK / KDE Portal dark vs light sync
+    gtk_theme = "Breeze" if mode == "light" else "Breeze-Dark"
+    icon_theme = "breeze" if mode == "light" else "breeze-dark"
+    scheme_pref = "prefer-light" if mode == "light" else "prefer-dark"
+    if shutil.which("gsettings"):
+        subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", gtk_theme], check=False, stderr=subprocess.DEVNULL)
+        subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "icon-theme", icon_theme], check=False, stderr=subprocess.DEVNULL)
+        subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", scheme_pref], check=False, stderr=subprocess.DEVNULL)
+
+    # 6) Notify all open Neovim instances over RPC sockets for instant Explorer/Treesitter/Lazygit update
+    if shutil.which("nvim"):
+        runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        for sock in glob.glob(f"{runtime_dir}/nvim.*.0"):
+            try:
+                subprocess.run(
+                    [
+                        "nvim",
+                        "--server",
+                        sock,
+                        "--remote-expr",
+                        "luaeval('pcall(function() if _G.HyprthemeApply then _G.HyprthemeApply(true) end end)')",
+                    ],
+                    check=False,
+                    timeout=1.5,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except Exception:
+                pass
+
+    print(f"Применена тема: {parent['name']} ({theme['id']}, режим: {mode})")
+
+
+def cmd_menu() -> None:
+    if subprocess.run(["pkill", "-x", "wofi"], check=False).returncode == 0:
+        return
+    themes = load_all_themes()
+    cur_id = get_current_state().get("id")
+    rows = []
+    id_by_line = {}
+    for t in themes:
+        mark = "●" if t["id"] == cur_id else "○"
+        line = f"{mark}  {t['name']}  —  {t.get('subtitle', '')} [{t['id']}]"
+        rows.append(line)
+        id_by_line[line] = t["id"]
+
+    res = subprocess.run(
+        [
+            "wofi",
+            "--dmenu",
+            "--insensitive",
+            "--prompt",
+            "Темы оформления",
+            "--width",
+            "720",
+            "--height",
+            "480",
+            "--cache-file",
+            "/dev/null",
+        ],
+        input="\n".join(rows),
+        text=True,
+        stdout=subprocess.PIPE,
+        check=False,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        return
+    picked = res.stdout.strip()
+    tid = id_by_line.get(picked)
+    if not tid and "[" in picked and picked.endswith("]"):
+        tid = picked.rsplit("[", 1)[-1][:-1]
+    if tid:
+        apply_theme(tid)
+
+
+def cmd_new(new_id: str, base_id: str) -> None:
+    safe_id = "".join(ch for ch in new_id.lower().replace("_", "-") if ch.isalnum() or ch == "-").strip("-")
+    if not safe_id:
+        print("Ошибка: укажите корректный идентификатор темы (латиница/дефис).", file=sys.stderr)
+        sys.exit(1)
+    dest = THEMES_DIR / f"{safe_id}.json"
+    if dest.exists():
+        print(f"Тема уже существует: {dest}", file=sys.stderr)
+        sys.exit(1)
+    base = load_theme_by_id(base_id)
+    base.pop("_path", None)
+    base.pop("adaptive", None)
+    base["id"] = safe_id
+    base["name"] = new_id.replace("-", " ").title()
+    base["subtitle"] = f"Пользовательская тема (на базе {base_id})"
+    base["category"] = "custom"
+    base["order"] = 500
+    dest.write_text(json.dumps(base, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"Создана новая тема: {dest}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Менеджер тем оформления Hyprland")
+    sub = parser.add_subparsers(dest="cmd")
+
+    sub.add_parser("list", help="Список всех доступных тем")
+    sub.add_parser("current", help="Показать текущую тему")
+    p_ens = sub.add_parser("ensure", help="Инициализировать файлы активной темы, если ещё не созданы")
+    p_ens.add_argument("--quiet", action="store_true")
+    sub.add_parser("restore", help="Восстановить курсор и обои активной темы при старте сессии Hyprland")
+
+    p_set = sub.add_parser("set", help="Применить тему по ID")
+    p_set.add_argument("theme_id")
+    p_set.add_argument("--no-reload", action="store_true")
+
+    p_sync = sub.add_parser("sync-mode", help="Синхронизировать режим light/dark (для darkman / switch-theme)")
+    p_sync.add_argument("mode", choices=["dark", "light"])
+
+    sub.add_parser("menu", help="Быстрое меню выбора темы в Wofi")
+    sub.add_parser("gui", help="Открыть/скрыть графический апплет выбора тем")
+
+    p_new = sub.add_parser("new", help="Создать новую тему на базе существующей")
+    p_new.add_argument("new_id")
+    p_new.add_argument("--base", default=DEFAULT_THEME_ID)
+
+    sub.add_parser("overrides", help="Показать текущие настройки рамок и OLED-защиты")
+
+    p_border = sub.add_parser("border", help="Задать цвет/режим рамки для темы (default | none | #RRGGBB)")
+    p_border.add_argument("theme_id", help="ID темы или 'current'")
+    p_border.add_argument("value", help="default | none | 0px | #RRGGBB")
+    p_border.add_argument("--no-reload", action="store_true")
+
+    p_oled = sub.add_parser("oled", help="Настроить глобальную OLED-защиту")
+    p_oled.add_argument("--smart-border", choices=["on", "off"], help="Скрывать рамку при 1 окне на столе")
+    p_oled.add_argument("--bar-safe", choices=["on", "off"], help="Убирать статичные 1px линии и яркую заливку в Waybar")
+    p_oled.add_argument("--no-reload", action="store_true")
+
+    args = parser.parse_args()
+    cmd = args.cmd or "gui"
+
+    if cmd == "list":
+        cur_id = get_current_state().get("id")
+        for t in load_all_themes():
+            mark = "*" if t["id"] == cur_id else " "
+            print(f"{mark} {t['id']:<20} {t['name']} — {t.get('subtitle', '')}")
+    elif cmd == "current":
+        st = get_current_state()
+        print(json.dumps(st, ensure_ascii=False, indent=2))
+    elif cmd == "ensure":
+        st = get_current_state()
+        if not (CURRENT_DIR / "hypr.lua").is_file():
+            apply_theme(st.get("id", DEFAULT_THEME_ID), reload_apps=False)
+        elif not args.quiet:
+            print(f"Активна тема: {st.get('id', DEFAULT_THEME_ID)}")
+    elif cmd == "restore":
+        st = get_current_state()
+        if not (CURRENT_DIR / "hypr.lua").is_file():
+            apply_theme(st.get("id", DEFAULT_THEME_ID), reload_apps=True)
+        else:
+            parent = load_theme_by_id(st.get("id", DEFAULT_THEME_ID))
+            eff, _ = resolve_effective_theme(parent)
+            wall = ensure_wallpaper(eff)
+            cur_theme = eff.get("cursor_theme", "catppuccin-mocha-dark-cursors")
+            cur_size = str(eff.get("cursor_size", 24))
+            subprocess.run(["hyprctl", "setcursor", cur_theme, cur_size], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["hyprctl", "hyprpaper", "wallpaper", f",{wall}"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif cmd == "set":
+        apply_theme(args.theme_id, reload_apps=not args.no_reload)
+    elif cmd == "sync-mode":
+        st = get_current_state()
+        apply_theme(st.get("id", DEFAULT_THEME_ID), mode_override=args.mode)
+    elif cmd == "menu":
+        cmd_menu()
+    elif cmd == "gui":
+        gui_bin = HOME / ".local" / "bin" / "hyprtheme-gui"
+        if gui_bin.is_file():
+            os.execv(str(gui_bin), [str(gui_bin)])
+        else:
+            cmd_menu()
+    elif cmd == "new":
+        cmd_new(args.new_id, args.base)
+    elif cmd == "overrides":
+        print(json.dumps(load_overrides(), ensure_ascii=False, indent=2))
+    elif cmd == "border":
+        cur_id = get_current_state().get("id", DEFAULT_THEME_ID)
+        tid = cur_id if args.theme_id == "current" else args.theme_id
+        load_theme_by_id(tid)  # validate theme exists
+        val = args.value.strip().lower()
+        ov = load_overrides()
+        ov.setdefault("themes", {})
+        if val in ("default", "auto", "reset"):
+            ov["themes"].pop(tid, None)
+        elif val in ("none", "0", "0px", "off"):
+            ov["themes"][tid] = {"border_mode": "none", "border_color": ""}
+        elif is_valid_hex_color(val):
+            ov["themes"][tid] = {"border_mode": "color", "border_color": "#" + strip_hash(val)}
+        else:
+            print(f"Ошибка: укажите default, none (0px) или HEX-цвет #RRGGBB (получено: {args.value})", file=sys.stderr)
+            sys.exit(1)
+        save_overrides(ov)
+        if tid == cur_id:
+            apply_theme(cur_id, reload_apps=not args.no_reload)
+    elif cmd == "oled":
+        ov = load_overrides()
+        ov.setdefault("global", {})
+        if args.smart_border in ("on", "off"):
+            ov["global"]["smart_single_border"] = args.smart_border == "on"
+        if args.bar_safe in ("on", "off"):
+            ov["global"]["oled_bar_safe"] = args.bar_safe == "on"
+        save_overrides(ov)
+        cur_id = get_current_state().get("id", DEFAULT_THEME_ID)
+        apply_theme(cur_id, reload_apps=not args.no_reload)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,114 +1,88 @@
 {
   "position": "top",
-  // "height": 40,
-  // "spacing": 4,
+  "reload_style_on_change": true,
+  "include": [
+    "~/.local/state/hyprtheme/current/waybar-theme.jsonc"
+  ],
   "modules-left": ["hyprland/workspaces"],
   "modules-center": ["hyprland/window"],
   "modules-right": [
-    "tray",
+    "group/expand",
     "network",
     "pulseaudio",
-    "temperature",
     "battery",
     "hyprland/language",
+    "custom/theme",
     "clock",
   ],
-  // "hyprland/workspaces": {
-  //       "disable-scroll": true,
-  //       "all-outputs": true,
-  //       "warp-on-scroll": false,
-  //       "format": "{name}",
-  //       "format-icons": {
-  //           "urgent": "",
-  //           "active": "",
-  //           "default": ""
-  //       }
-  // },
+
+  "hyprland/window": {
+    "max-length": 60,
+    "separate-outputs": true,
+  },
+
+  "group/expand": {
+    "orientation": "horizontal",
+    "drawer": {
+      "transition-duration": 300,
+      "children-class": "drawer-child",
+      "transition-left-to-right": false,
+      "click-to-reveal": false,
+    },
+    "modules": [
+      "custom/expand",
+      "tray",
+      "temperature",
+    ],
+  },
+
+  "custom/expand": {
+    "format": "",
+    "tooltip": false,
+  },
 
   "tray": {
-    "icon-size": 21,
-    "spacing": 10,
+    "icon-size": 16,
+    "spacing": 8,
     "show-passive-items": true,
-    // "icons": {
-    //     "blueman": "bluetooth",
-    //     "TelegramDesktop": "$HOME/.local/share/icons/hicolor/16x16/apps/telegram.png"
-    // }
   },
-  // "idle_inhibitor": {
-  //     "format": "{icon}",
-  //     "format-icons": {
-  //         "activated": "",
-  //         "deactivated": ""
-  //     }
-  // },
-  // "clock": {
-  //   "format": "<span foreground='#f5c2e7'>   </span>{:%a %d %H:%M}",
-  //   "tooltip-format": "<big>{:%Y %B}</big>\n<tt><small>{calendar}</small></tt>"
-  // },
-  // "battery": {
-  //   "states": {
-  //     "warning": 30,
-  //     "critical": 15
-  //   },
-  //   "format": "<span size='13000' foreground='#a6e3a1'>{icon} </span> {capacity}%",
-  //   "format-warning": "<span size='13000' foreground='#B1E3AD'>{icon} </span> {capacity}%",
-  //   "format-critical": "<span size='13000' foreground='#E38C8F'>{icon} </span> {capacity}%",
-  //   "format-charging": "<span size='13000' foreground='#B1E3AD'> </span>{capacity}%",
-  //   "format-plugged": "<span size='13000' foreground='#B1E3AD'> </span>{capacity}%",
-  //   "format-alt": "<span size='13000' foreground='#B1E3AD'>{icon} </span> {time}",
-  //   "format-full": "<span size='13000' foreground='#B1E3AD'> </span>{capacity}%",
-  //   "format-icons": ["", "", "", "", ""],
-  //   "tooltip-format": "{time}"
-  // },
-  // "network": {
-  //   "format-wifi": "<span size='13000' foreground='#f5e0dc'>  </span>{essid}",
-  //   "format-ethernet": "<span size='13000' foreground='#f5e0dc'>󰤭  </span> Disconnected",
-  //   "format-linked": "{ifname} (No IP) ",
-  //   "format-disconnected": "<span size='13000' foreground='#f5e0dc'>  </span>Disconnected",
-  //   "tooltip-format-wifi": "Signal Strenght: {signalStrength}%"
-  // },
-  // "network": {
-  //     "format-wifi": "   {essid} ({signalStrength}%)",
-  //     "format-ethernet": "{ipaddr}/{cidr} ",
-  //     "tooltip-format": "{ifname} via {gwaddr} ",
-  //     "format-linked": "{ifname} (No IP) ",
-  //     "format-disconnected": "Disconnected ⚠",
-  //   	"on-click": "sh ~/scripts/rofi-wifi-menu/rofi-wifi-menu.sh"
-  // },
-  // "pulseaudio": {
-  //     "format": "{icon}  {volume}%",
-  //     "format-muted": "",
-  //     "format-icons": {
-  //         "default": ["", "", " "]
-  //     },
-  //     "on-click": "pavucontrol"
-  // }
+
   "network": {
-    "format-wifi": "  {essid} ({signalStrength}%)",
-    "format-ethernet": "󰈀  {ifname}",
-    "tooltip-format": "{ifname}: {ipaddr}/{cidr} via {gwaddr}",
-    "format-linked": "{ifname} (No IP)",
-    "format-disconnected": "󰤭  Disconnected",
-    "on-click": "nm-connection-editor",
+    "format-wifi": "",
+    "format-ethernet": "󰈀",
+    "format-linked": "󰈀",
+    "format-disconnected": "󰤭",
+    "tooltip-format-wifi": "{essid} ({signalStrength}%)\n{ifname}: {ipaddr}/{cidr}",
+    "tooltip-format-ethernet": "{ifname}: {ipaddr}/{cidr} via {gwaddr}",
+    "tooltip-format-disconnected": "Нет подключения",
+    "on-click": "sh -c 'command -v nm-connection-editor >/dev/null && exec nm-connection-editor || exec foot -e nmtui'",
   },
+
   "pulseaudio": {
-    "format": "{icon}  {volume}%",
-    "format-bluetooth": "{icon} {volume}%  {format_source}",
-    "format-bluetooth-muted": " {icon} {format_source}",
-    "format-muted": " {format_source}",
+    "format": "{icon}\u2009 {volume}%",
+    "format-bluetooth": "{icon}\u2009 {volume}% ",
+    "format-bluetooth-muted": " {icon}",
+    "format-muted": "",
     "format-source": " {volume}%",
     "format-source-muted": "",
     "format-icons": {
       "headphone": "",
-      "hands-free": "",
-      "headset": "",
+      "hands-free": "󰋋",
+      "headset": "󰋋",
       "phone": "",
       "portable": "",
       "car": "",
-      "default": ["", "", ""],
+      // 20 шагов по 5%: 0..4% -> 0 дуг, 5..34% -> 1 дуга, 35..69% -> 2 дуги, 70..100% -> 3 дуги
+      "default": [
+        "",
+        "", "", "", "", "", "",
+        "", "", "", "", "", "", "",
+        "", "", "", "", "", "",
+      ],
     },
     "on-click": "pavucontrol",
   },
+
   "temperature": {
     "interval": 10,
     "hwmon-path": [
@@ -119,45 +93,33 @@
       "/sys/class/thermal/thermal_zone2/temp",
     ],
     "critical-threshold": 100,
-    "format-critical": " {temperatureC}",
+    "format-critical": " {temperatureC}°C",
     "format": " {temperatureC}°C",
   },
+
   "battery": {
     "states": {
       "warning": 30,
       "critical": 15,
     },
-    "format": "{icon}  {capacity}%",
-    "format-full": "{icon}  {capacity}%",
-    "format-charging": "  {capacity}%",
-    "format-plugged": "  {capacity}%",
-    "format-alt": "{time}  {icon}",
+    "format": "{icon}\u2009 {capacity}%",
+    "format-full": "{icon}\u2009 {capacity}%",
+    "format-charging": "\u2009 {capacity}%",
+    "format-plugged": "\u2009 {capacity}%",
+    "format-alt": "{icon}\u2009 {time}",
     "format-icons": ["", "", "", "", ""],
   },
+
   "hyprland/language": {
-    "format": "  {}",
+    "format": "{}",
     "format-en": "EN",
     "format-ru": "RU",
   },
-  // "battery": {
-  //   "states": {
-  //     "warning": 30,
-  //     "critical": 15,
-  //   },
-  //   "format": "{icon}  {capacity}%",
-  //   "format-full": "{icon}  {capacity}%",
-  //   "format-charging": "  {capacity}%",
-  //   "format-plugged": "  {capacity}%",
-  //   "format-alt": "{time}  {icon}",
-  //   "format-icons": ["", "", "", "", ""],
-  // },
-  // "battery#bat2": {
-  //   "bat": "BAT2",
-  // },
+
   "clock": {
-    "format": "{:%e %B, %a | %H:%M}",
+    "format": "{:%d %b · %H:%M}",
     "locale": "ru_RU.UTF-8",
-    "tooltip-format": "<big>{:%Y %B}</big>\n<tt><small>{calendar}</small></tt>",
-    "format-alt": "{:%Y-%m-%d}",
+    "tooltip-format": "<big>{:%d %B %Y, %A}</big>\n<tt><small>{calendar}</small></tt>",
+    "format-alt": "{:%d %B %Y, %a · %H:%M}",
   },
 }

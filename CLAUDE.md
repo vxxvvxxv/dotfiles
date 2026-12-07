@@ -21,6 +21,12 @@ bash _scripts/ubuntu/install.sh
 
 # Ubuntu Hyprland 0.57+ (Lua config) + desktop ecosystem only
 bash _scripts/ubuntu/install_hyprland.sh
+
+# Switch desktop theme (GTK4 applet / Wofi / CLI)
+hyprtheme gui              # or Alt + Shift + T, or click 󰏘 in Waybar
+hyprtheme list
+hyprtheme set <theme-id>
+hyprtheme new <my-theme> --base catppuccin-mocha
 ```
 
 ## Architecture
@@ -29,7 +35,8 @@ bash _scripts/ubuntu/install_hyprland.sh
 - **`_scripts/stow.sh`** — Iterates over a hardcoded `PACKAGES` array, checks if symlinks are already correct, and runs `stow -R` only when needed.
 - **`_scripts/arch/install.sh`** — Single `yay -S` call for all packages.
 - **`_scripts/ubuntu/install.sh`** — Per-tool sections with idempotent `command -v` checks and architecture detection (`amd64`/`arm64`). Tools come from apt, GitHub releases, curl installers, or snap. Calls `install_hyprland.sh` for the desktop environment.
-- **`_scripts/ubuntu/install_hyprland.sh`** — Builds Hyprland 0.57+ (with native Lua config support) and its `hypr*` libraries into `/opt/hyprland`, registers the Wayland session, and installs all Hyprland companion packages (`hyprlock`, `hypridle`, `hyprpaper`, `swaync`, `swayosd`, `darkman`, `hyprshot`, `hyprcwd`, Catppuccin cursors, Dolphin, Breeze themes).
+- **`_scripts/ubuntu/install_hyprland.sh`** — Builds Hyprland 0.57+ (with native Lua config support) and its `hypr*` libraries into `/opt/hyprland`, registers the Wayland session, and installs all Hyprland companion packages (`hyprlock`, `hypridle`, `hyprpaper`, `swaync`, `swayosd`, `darkman`, `hyprshot`, `hyprcwd`, Catppuccin & Bibata cursors, Dolphin, Breeze themes, GTK4/Libadwaita Python bindings).
+- **`hyprtheme/`** — Declarative desktop theme engine (`~/.local/bin/hyprtheme`) and GTK4/Libadwaita theme switcher applet (`~/.local/bin/hyprtheme-gui`) with 10 built-in themes in `~/.config/hyprtheme/themes/*.json`. Generates live runtime configs into `~/.local/state/hyprtheme/current/` so switching themes keeps `git status` clean.
 
 ## Adding a New Tool
 

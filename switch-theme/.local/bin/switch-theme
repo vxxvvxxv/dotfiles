@@ -30,8 +30,12 @@ light)
   sleep 0.2
   gsettings set org.gnome.desktop.interface color-scheme 'prefer-light'
   ;;
-*)
+  *)
   echo "Usage: $0 [light|dark|auto]" >&2
   exit 1
   ;;
 esac
+
+if [ -x "$HOME/.local/bin/hyprtheme" ]; then
+  "$HOME/.local/bin/hyprtheme" sync-mode "$mode" >/dev/null 2>&1 || true
+fi

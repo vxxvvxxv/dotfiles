@@ -7,6 +7,9 @@ set -euo pipefail
 # tools
 yay -S neovim \
   ttf-nerd-fonts-symbols \
+  ttf-jetbrains-mono-nerd \
+  ttf-cascadia-code-nerd \
+  ttf-space-mono-nerd \
   ghostty \
   foot \
   keepassxc \
@@ -50,6 +53,11 @@ yay -S hyprland \
   waybar \
   wofi \
   catppuccin-cursors-mocha \
+  bibata-cursor-theme-bin \
+  python-gobject \
+  python-cairo \
+  gtk4 \
+  libadwaita \
   swaync \
   swayosd \
   ddcutil \

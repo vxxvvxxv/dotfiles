@@ -16,7 +16,10 @@ PACKAGES=(
   hyprlock
   hyprmocha
   hyprpaper
+  hyprtheme
   nvim
+  swaync
+  swayosd
   switch-theme
   waybar
   wofi
@@ -107,3 +110,8 @@ for pkg in "${PACKAGES[@]}"; do
 
   stow -d "$DOTFILES_DIR" -t "$HOME" -R "$pkg"
 done
+
+# Ensure active desktop theme runtime files exist in ~/.local/state/hyprtheme/current/
+if [ -x "$HOME/.local/bin/hyprtheme" ]; then
+  "$HOME/.local/bin/hyprtheme" ensure --quiet || true
+fi

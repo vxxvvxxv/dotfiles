@@ -4,7 +4,15 @@
 
 ## Что внутри
 
-Конфиги для: Hyprland, Waybar, Wofi, Foot, Ghostty, Neovim, Zsh (+ Starship, Zoxide, FZF) и др.
+Конфиги для: Hyprland 0.57+ (Lua + Hyprspace), менеджер тем `hyprtheme` (GTK4-апплет + 10 тем), Waybar, Wofi, Foot, Ghostty, SwayNC, SwayOSD, Neovim (LazyVim), Zsh (+ Starship, Zoxide, FZF) и др.
+
+## Темы оформления (`hyprtheme`)
+
+Переключение всей среды на лету (Hyprland, анимации, скругления, блюр, Waybar, Foot, Wofi, SwayNC, SwayOSD, Hyprlock, обои, курсор и LazyVim) без выхода из сессии:
+
+- **Иконка `󰏘` в верхней панели Waybar** или **`Alt + Shift + T`** — открыть графический апплет выбора и создания тем (`hyprtheme-gui`).
+- **`hyprtheme list` / `hyprtheme set <id>` / `hyprtheme menu`** — переключение через CLI или Wofi.
+- **Расширение списка тем**: нажмите **`+ Тема`** в апплете, выполните `hyprtheme new <id> --base <base-id>` или добавьте JSON-файл в `~/.config/hyprtheme/themes/` (подробнее в `hyprtheme/.config/hyprtheme/README.md`).
 
 ## Установка
 
