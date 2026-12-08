@@ -57,6 +57,10 @@ set_brightness() {
   printf '%s\n' "$val" >"$STATE_FILE"
   if [[ "$notify" == "yes" ]]; then
     date +%s >"$MANUAL_FILE"
+    if command -v swayosd-server >/dev/null 2>&1 && ! pgrep -x swayosd-server >/dev/null 2>&1; then
+      nohup swayosd-server >/dev/null 2>&1 &
+      sleep 0.15
+    fi
     local prog
     prog="$(LC_ALL=C awk -v v="$val" 'BEGIN {printf "%.2f", v / 100}')"
     swayosd-client \

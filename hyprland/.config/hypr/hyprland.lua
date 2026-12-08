@@ -604,12 +604,12 @@ hl.bind(
 )
 hl.bind(
 	"XF86AudioMute",
-	hl.dsp.exec_cmd("swayosd-client --output-volume mute-toggle"),
+	hl.dsp.exec_cmd("~/.config/hypr/volume.sh mute"),
 	{ locked = true, repeating = true, desc = "Выключить/включить звук" }
 )
 hl.bind(
 	"XF86AudioMicMute",
-	hl.dsp.exec_cmd("swayosd-client --input-volume mute-toggle"),
+	hl.dsp.exec_cmd("~/.config/hypr/volume.sh mic-mute"),
 	{ locked = true, repeating = true, desc = "Выключить/включить микрофон" }
 )
 
