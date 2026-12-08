@@ -1,0 +1,482 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# kernel-mgr — управление ядрами Ubuntu/GRUB:
+# - просмотр установленных ядер и текущего состояния GRUB
+# - одноразовый запуск нового ядра для проверки (grub-reboot)
+# - закрепление рабочего ядра как постоянного (grub-set-default + apt-mark manual)
+# - отмена одноразового запуска
+
+GRUB_ENV="/boot/grub/grubenv"
+GRUB_CFG="/boot/grub/grub.cfg"
+GRUB_DEFAULT_FILE="/etc/default/grub"
+
+# Цвета (отключаются если вывод не в терминал)
+if [ -t 1 ]; then
+  C_RESET=$'\033[0m'
+  C_BOLD=$'\033[1m'
+  C_DIM=$'\033[2m'
+  C_RED=$'\033[31m'
+  C_GREEN=$'\033[32m'
+  C_YELLOW=$'\033[33m'
+  C_BLUE=$'\033[34m'
+  C_CYAN=$'\033[36m'
+else
+  C_RESET="" C_BOLD="" C_DIM="" C_RED="" C_GREEN="" C_YELLOW="" C_BLUE="" C_CYAN=""
+fi
+
+die() {
+  echo "${C_RED}Ошибка:${C_RESET} $*" >&2
+  exit 1
+}
+
+warn() {
+  echo "${C_YELLOW}Внимание:${C_RESET} $*" >&2
+}
+
+info() {
+  echo "${C_CYAN}$*${C_RESET}"
+}
+
+ok() {
+  echo "${C_GREEN}$*${C_RESET}"
+}
+
+# Список установленных версий ядер из /boot/vmlinuz-*, отсортированный по убыванию версии
+get_installed_kernels() {
+  local f ver
+  local -a vers=()
+  for f in /boot/vmlinuz-*; do
+    [ -e "$f" ] || continue
+    ver="${f#/boot/vmlinuz-}"
+    # Пропускаем симлинки вроде vmlinuz.old если вдруг попали
+    [ -L "$f" ] && continue
+    vers+=("$ver")
+  done
+  if [ "${#vers[@]}" -eq 0 ]; then
+    return 0
+  fi
+  printf '%s\n' "${vers[@]}" | sort -Vr
+}
+
+# Чтение ключа из /boot/grub/grubenv без sudo (и без шума в stderr)
+get_grubenv_val() {
+  local key="$1"
+  grub-editenv "$GRUB_ENV" list 2>/dev/null | awk -F= -v k="$key" '$1 == k {sub(/^[^=]*=/, ""); print; exit}'
+}
+
+# Извлечь версию ядра из строки GRUB вида "Advanced options for Ubuntu>Ubuntu, with Linux 7.0.0-38-generic"
+extract_ver_from_grub_entry() {
+  local entry="$1"
+  if [[ "$entry" =~ Linux[[:space:]]+([^[:space:]]+) ]]; then
+    echo "${BASH_REMATCH[1]}"
+  fi
+}
+
+# Проверка, помечено ли ядро (linux-image-<ver>) как установленное вручную в apt
+is_kernel_manual() {
+  local ver="$1"
+  apt-mark showmanual "linux-image-${ver}" 2>/dev/null | grep -qx "linux-image-${ver}"
+}
+
+# Все установленные apt-пакеты, относящиеся к конкретной версии ядра (e.g. 7.0.0-38-generic)
+get_kernel_packages() {
+  local ver="$1"
+  # Базовая версия без суффикса флавора (-generic, -hwe, etc.): 7.0.0-38-generic -> 7.0.0-38
+  local base="${ver%-*}"
+  dpkg-query -W -f='${Status}\t${Package}\n' "linux-*" 2>/dev/null \
+    | awk -F'\t' -v ver="$ver" -v base="$base" '
+        $1 == "install ok installed" {
+          pkg = $2
+          if (pkg ~ "^linux-(image|modules|modules-extra|headers|tools|main-modules-zfs)-(" ver "|" base ")$") {
+            print pkg
+          }
+        }
+      '
+}
+
+# Все версии ядер, у которых linux-image-* сейчас в apt-mark manual
+get_manual_kernels() {
+  apt-mark showmanual 'linux-image-*' 2>/dev/null \
+    | grep -E '^linux-image-[0-9]' \
+    | sed 's/^linux-image-//' \
+    | sort -Vr || true
+}
+
+# Проверка предпосылок GRUB перед изменением grubenv
+check_grub_prerequisites() {
+  if ! command -v grub-reboot >/dev/null 2>&1 || ! command -v grub-set-default >/dev/null 2>&1; then
+    die "Не найдены утилиты grub-reboot / grub-set-default. Этот скрипт предназначен для систем с GRUB."
+  fi
+
+  if [ -r "$GRUB_DEFAULT_FILE" ]; then
+    if ! grep -Eq '^[[:space:]]*GRUB_DEFAULT=saved([[:space:]]|$)' "$GRUB_DEFAULT_FILE"; then
+      warn "В $GRUB_DEFAULT_FILE не задан GRUB_DEFAULT=saved!"
+      warn "Без GRUB_DEFAULT=saved команды grub-reboot и grub-set-default не будут работать."
+      warn "Установите GRUB_DEFAULT=saved в $GRUB_DEFAULT_FILE и выполните: sudo update-grub"
+    fi
+  fi
+
+  local fs_type
+  fs_type="$(df -T /boot | awk 'NR==2 {print $2}')"
+  case "$fs_type" in
+    ext2|ext3|ext4|vfat|fat|msdos) ;;
+    *)
+      warn "/boot находится на файловой системе '$fs_type'. GRUB может не суметь сбросить next_entry при загрузке!"
+      ;;
+  esac
+}
+
+# Найти точную строку записи GRUB (submenu>menuentry) в /boot/grub/grub.cfg для указанной версии ядра
+find_grub_entry_for_kernel() {
+  local ver="$1"
+  sudo python3 - "$GRUB_CFG" "$ver" <<'PY'
+import re
+import sys
+
+cfg_path, target_ver = sys.argv[1], sys.argv[2]
+submenu_stack = []
+brace_depth = 0
+candidates = []
+
+with open(cfg_path, "r", encoding="utf-8", errors="replace") as f:
+    for line in f:
+        s = line.strip()
+        m_sub = re.match(r"^submenu\s+(['\"])(.*?)\1", s)
+        if m_sub:
+            submenu_stack.append((m_sub.group(2), brace_depth))
+
+        m_entry = re.match(r"^menuentry\s+(['\"])(.*?)\1", s)
+        if m_entry:
+            title = m_entry.group(2)
+            # Ищем точное совпадение версии, исключая recovery mode
+            if re.search(rf"\bLinux\s+{re.escape(target_ver)}\b", title) and "(recovery mode)" not in title:
+                if submenu_stack:
+                    full = ">".join([name for name, _ in submenu_stack] + [title])
+                    candidates.append((0, full))  # приоритет submenu-записям
+                else:
+                    candidates.append((1, title))
+
+        brace_depth += s.count("{") - s.count("}")
+        while submenu_stack and brace_depth <= submenu_stack[-1][1]:
+            submenu_stack.pop()
+
+if not candidates:
+    sys.exit(1)
+
+candidates.sort(key=lambda x: x[0])
+print(candidates[0][1])
+PY
+}
+
+show_status() {
+  local running saved_entry saved_ver next_entry next_ver
+  running="$(uname -r)"
+  saved_entry="$(get_grubenv_val saved_entry || true)"
+  next_entry="$(get_grubenv_val next_entry || true)"
+  saved_ver="$(extract_ver_from_grub_entry "$saved_entry")"
+  next_ver="$(extract_ver_from_grub_entry "$next_entry")"
+
+  echo ""
+  echo "${C_BOLD}=== Состояние ядер (Ubuntu / GRUB) ===${C_RESET}"
+  echo "  Запущено сейчас : ${C_GREEN}${running}${C_RESET}"
+  if [ -n "$saved_entry" ]; then
+    echo "  Постоянное GRUB : ${C_CYAN}${saved_ver:-$saved_entry}${C_RESET} ${C_DIM}(${saved_entry})${C_RESET}"
+  else
+    echo "  Постоянное GRUB : ${C_YELLOW}<не задано в grubenv>${C_RESET}"
+  fi
+  if [ -n "$next_entry" ]; then
+    echo "  На 1 раз (next) : ${C_YELLOW}${next_ver:-$next_entry}${C_RESET} ${C_DIM}(${next_entry})${C_RESET}"
+  else
+    echo "  На 1 раз (next) : ${C_DIM}нет${C_RESET}"
+  fi
+
+  echo ""
+  echo "${C_BOLD}Установленные ядра:${C_RESET}"
+
+  local -a kernels=()
+  mapfile -t kernels < <(get_installed_kernels)
+  if [ "${#kernels[@]}" -eq 0 ]; then
+    echo "  (не найдено ядер в /boot/vmlinuz-*)"
+    return 0
+  fi
+
+  local idx=1 ver tags
+  for ver in "${kernels[@]}"; do
+    tags=""
+    [ "$ver" = "$running" ] && tags+=" ${C_GREEN}[running]${C_RESET}"
+    [ "$ver" = "$saved_ver" ] && tags+=" ${C_CYAN}[default]${C_RESET}"
+    [ "$ver" = "$next_ver" ] && tags+=" ${C_YELLOW}[next-once]${C_RESET}"
+    if is_kernel_manual "$ver"; then
+      tags+=" ${C_BLUE}[manual]${C_RESET}"
+    fi
+    printf "  %2d) %-24s%s\n" "$idx" "$ver" "$tags"
+    idx=$((idx + 1))
+  done
+  echo ""
+}
+
+# Интерактивный выбор версии ядра из списка установленных
+# Аргумент 1: заголовок запроса
+# Аргумент 2 (опц.): версия по умолчанию (если пользователь просто нажмёт Enter)
+pick_kernel() {
+  local prompt="$1"
+  local default_ver="${2:-}"
+  local -a kernels=()
+  mapfile -t kernels < <(get_installed_kernels)
+
+  if [ "${#kernels[@]}" -eq 0 ]; then
+    die "В /boot не найдено установленных ядер."
+  fi
+
+  local running saved_entry saved_ver next_entry next_ver
+  running="$(uname -r)"
+  saved_entry="$(get_grubenv_val saved_entry || true)"
+  next_entry="$(get_grubenv_val next_entry || true)"
+  saved_ver="$(extract_ver_from_grub_entry "$saved_entry")"
+  next_ver="$(extract_ver_from_grub_entry "$next_entry")"
+
+  local default_idx=""
+  local i=1 ver tags
+  echo "" >&2
+  echo "${C_BOLD}${prompt}${C_RESET}" >&2
+  for ver in "${kernels[@]}"; do
+    tags=""
+    [ "$ver" = "$running" ] && tags+=" ${C_GREEN}[running]${C_RESET}"
+    [ "$ver" = "$saved_ver" ] && tags+=" ${C_CYAN}[default]${C_RESET}"
+    [ "$ver" = "$next_ver" ] && tags+=" ${C_YELLOW}[next-once]${C_RESET}"
+    if is_kernel_manual "$ver"; then
+      tags+=" ${C_BLUE}[manual]${C_RESET}"
+    fi
+    if [ "$ver" = "$default_ver" ]; then
+      default_idx="$i"
+      tags+=" ${C_BOLD}<- по умолчанию${C_RESET}"
+    fi
+    printf "  %2d) %-24s%s\n" "$i" "$ver" "$tags" >&2
+    i=$((i + 1))
+  done
+  echo "   0) Отмена" >&2
+
+  local choice
+  while true; do
+    if [ -n "$default_idx" ]; then
+      read -r -p "Номер ядра [${default_idx}]: " choice
+      choice="${choice:-$default_idx}"
+    else
+      read -r -p "Номер ядра: " choice
+    fi
+
+    if [ "$choice" = "0" ]; then
+      return 1
+    fi
+    if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#kernels[@]} )); then
+      echo "${kernels[$((choice - 1))]}"
+      return 0
+    fi
+    echo "Неверный выбор, введите число от 0 до ${#kernels[@]}." >&2
+  done
+}
+
+cmd_once() {
+  check_grub_prerequisites
+
+  local ver="${1:-}"
+  if [ -z "$ver" ]; then
+    # По умолчанию предлагаем самое новое ядро
+    local newest
+    newest="$(get_installed_kernels | head -n 1)"
+    ver="$(pick_kernel "Выберите ядро для ОДНОРАЗОВОЙ проверки:" "$newest")" || return 0
+  fi
+
+  if [ ! -e "/boot/vmlinuz-${ver}" ]; then
+    die "Ядро '${ver}' не найдено в /boot/vmlinuz-${ver}."
+  fi
+
+  info "Ищу запись GRUB для ${ver}..."
+  local grub_entry
+  if ! grub_entry="$(find_grub_entry_for_kernel "$ver")"; then
+    die "Запись для ядра '${ver}' не найдена в ${GRUB_CFG}. Попробуйте выполнить: sudo update-grub"
+  fi
+
+  echo "Найдена запись GRUB: ${C_BOLD}${grub_entry}${C_RESET}"
+  sudo grub-reboot "$grub_entry"
+
+  local saved_entry saved_ver
+  saved_entry="$(get_grubenv_val saved_entry || true)"
+  saved_ver="$(extract_ver_from_grub_entry "$saved_entry")"
+
+  echo ""
+  ok "Готово! На следующую загрузку (один раз) выбрано ядро: ${ver}"
+  echo "Постоянное ядро не изменено: ${C_CYAN}${saved_ver:-$saved_entry}${C_RESET}"
+  echo "Если после перезагрузки что-то не будет работать (клавиатура/трекпад), просто перезагрузите ноутбук — вернётся ${saved_ver:-постоянное ядро}."
+  echo "Если всё работает хорошо, запустите '${C_BOLD}kernel-mgr pin current${C_RESET}' (или выберите пункт 2 в меню)."
+  echo ""
+
+  local ans
+  read -r -p "Перезагрузить сейчас? [y/N]: " ans
+  if [[ "$ans" =~ ^[YyДд]$ ]]; then
+    sudo reboot
+  fi
+}
+
+cmd_pin() {
+  check_grub_prerequisites
+
+  local ver="${1:-}"
+  local running
+  running="$(uname -r)"
+
+  if [ "$ver" = "current" ]; then
+    ver="$running"
+  elif [ -z "$ver" ]; then
+    ver="$(pick_kernel "Выберите ядро, которое нужно сделать ПОСТОЯННЫМ:" "$running")" || return 0
+  fi
+
+  if [ ! -e "/boot/vmlinuz-${ver}" ]; then
+    die "Ядро '${ver}' не найдено в /boot/vmlinuz-${ver}."
+  fi
+
+  info "Ищу запись GRUB для ${ver}..."
+  local grub_entry
+  if ! grub_entry="$(find_grub_entry_for_kernel "$ver")"; then
+    die "Запись для ядра '${ver}' не найдена в ${GRUB_CFG}. Попробуйте выполнить: sudo update-grub"
+  fi
+
+  # 1. Закрепляем в GRUB
+  sudo grub-set-default "$grub_entry"
+  # Сбрасываем next_entry если вдруг был выставлен
+  sudo grub-editenv "$GRUB_ENV" unset next_entry 2>/dev/null || true
+
+  # 2. Помечаем пакеты нового ядра как manual (чтобы apt autoremove его не снёс)
+  local -a new_pkgs=()
+  mapfile -t new_pkgs < <(get_kernel_packages "$ver")
+  if [ "${#new_pkgs[@]}" -gt 0 ]; then
+    info "Помечаю пакеты ядра ${ver} как установленные вручную (apt-mark manual):"
+    printf '  - %s\n' "${new_pkgs[@]}"
+    sudo apt-mark manual "${new_pkgs[@]}" >/dev/null
+  else
+    warn "Не найдены dpkg-пакеты для ядра ${ver} (возможно, установлено не через apt)."
+  fi
+
+  ok "Ядро ${ver} теперь установлено по умолчанию в GRUB и защищено от autoremove."
+
+  # 3. Предлагаем снять manual со старых закреплённых ядер
+  local -a old_manuals=()
+  local m
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    [ "$m" = "$ver" ] && continue
+    old_manuals+=("$m")
+  done < <(get_manual_kernels)
+
+  if [ "${#old_manuals[@]}" -gt 0 ]; then
+    echo ""
+    echo "Другие ядра, помеченные сейчас как [manual]: ${C_YELLOW}${old_manuals[*]}${C_RESET}"
+    local ans
+    read -r -p "Перевести их пакеты в auto (чтобы потом можно было очистить через apt autoremove)? [y/N]: " ans
+    if [[ "$ans" =~ ^[YyДд]$ ]]; then
+      local -a old_pkgs=()
+      for m in "${old_manuals[@]}"; do
+        while IFS= read -r p; do
+          [ -n "$p" ] && old_pkgs+=("$p")
+        done < <(get_kernel_packages "$m")
+      done
+      if [ "${#old_pkgs[@]}" -gt 0 ]; then
+        sudo apt-mark auto "${old_pkgs[@]}" >/dev/null
+        ok "Старые ядра переведены в auto. Очистить их можно командой: sudo apt autoremove"
+      fi
+    fi
+  fi
+}
+
+cmd_cancel() {
+  check_grub_prerequisites
+  local next_entry
+  next_entry="$(get_grubenv_val next_entry || true)"
+  if [ -z "$next_entry" ]; then
+    info "Одноразовый запуск сейчас не запланирован."
+    return 0
+  fi
+  sudo grub-editenv "$GRUB_ENV" unset next_entry
+  ok "Одноразовый запуск отменён (было: ${next_entry})."
+}
+
+cmd_update() {
+  info "Обновляю список пакетов и проверяю новые ядра в apt..."
+  sudo apt update
+
+  # Определяем установленный метапакет ядра (например, linux-image-generic-hwe-26.04 или linux-image-generic)
+  local -a meta_pkgs=()
+  mapfile -t meta_pkgs < <(
+    dpkg-query -W -f='${Status}\t${Package}\n' 'linux-image-generic*' 'linux-headers-generic*' 2>/dev/null \
+      | awk -F'\t' '$1 == "install ok installed" {print $2}'
+  )
+
+  if [ "${#meta_pkgs[@]}" -eq 0 ]; then
+    meta_pkgs=("linux-image-generic" "linux-headers-generic")
+  fi
+
+  info "Обновляю метапакеты: ${meta_pkgs[*]}"
+  sudo apt install "${meta_pkgs[@]}"
+  ok "Готово! Постоянное ядро в GRUB (saved_entry) осталось прежним — новое ядро можно проверить через пункт 1."
+}
+
+cmd_menu() {
+  while true; do
+    show_status
+    echo "${C_BOLD}Выберите действие:${C_RESET}"
+    echo "  1) Проверить ядро ОДИН РАЗ (grub-reboot)"
+    echo "  2) Оставить ядро ПОСТОЯННЫМ (grub-set-default + apt-mark manual)"
+    echo "  3) Отменить запланированный одноразовый запуск"
+    echo "  4) Скачать/обновить свежее ядро из apt"
+    echo "  0) Выход"
+    echo ""
+    local choice
+    read -r -p "Действие [0-4]: " choice
+    case "$choice" in
+      1) cmd_once ;;
+      2) cmd_pin ;;
+      3) cmd_cancel ;;
+      4) cmd_update ;;
+      0|q|Q) exit 0 ;;
+      *) echo "Неверный выбор." ;;
+    esac
+  done
+}
+
+usage() {
+  cat <<'EOF'
+kernel-mgr — безопасная проверка и закрепление ядер Linux в Ubuntu (GRUB)
+
+Использование:
+  kernel-mgr                 Интерактивное меню
+  kernel-mgr list            Показать статус GRUB и список установленных ядер
+  kernel-mgr once [версия]   Выбрать ядро для одноразового запуска (grub-reboot)
+  kernel-mgr pin [версия]    Сделать ядро постоянным (grub-set-default + apt-mark manual)
+                             Можно передать 'current' для текущего запущенного ядра
+  kernel-mgr cancel          Отменить запланированный одноразовый запуск
+  kernel-mgr update          Установить/обновить свежее ядро из apt
+  kernel-mgr help            Показать эту справку
+EOF
+}
+
+main() {
+  local cmd="${1:-menu}"
+  shift || true
+  case "$cmd" in
+    menu) cmd_menu ;;
+    list|status|ls) show_status ;;
+    once|test|try) cmd_once "${1:-}" ;;
+    pin|keep|default) cmd_pin "${1:-}" ;;
+    cancel|unset) cmd_cancel ;;
+    update|install) cmd_update ;;
+    help|-h|--help) usage ;;
+    *)
+      echo "Неизвестная команда: $cmd" >&2
+      usage >&2
+      exit 1
+      ;;
+  esac
+}
+
+main "$@"

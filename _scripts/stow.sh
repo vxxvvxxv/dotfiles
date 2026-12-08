@@ -17,6 +17,7 @@ PACKAGES=(
   hyprmocha
   hyprpaper
   hyprtheme
+  kernel-mgr
   nvim
   rclone
   swaync
