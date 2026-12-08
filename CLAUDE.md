@@ -37,6 +37,7 @@ hyprtheme new <my-theme> --base catppuccin-mocha
 - **`_scripts/ubuntu/install.sh`** — Per-tool sections with idempotent `command -v` checks and architecture detection (`amd64`/`arm64`). Tools come from apt, GitHub releases, curl installers, or snap. Calls `install_hyprland.sh` for the desktop environment.
 - **`_scripts/ubuntu/install_hyprland.sh`** — Builds Hyprland 0.57+ (with native Lua config support) and its `hypr*` libraries into `/opt/hyprland`, registers the Wayland session, and installs all Hyprland companion packages (`hyprlock`, `hypridle`, `hyprpaper`, `swaync`, `swayosd`, `darkman`, `hyprshot`, `hyprcwd`, Catppuccin & Bibata cursors, Dolphin, Breeze themes, GTK4/Libadwaita Python bindings).
 - **`hyprtheme/`** — Declarative desktop theme engine (`~/.local/bin/hyprtheme`) and GTK4/Libadwaita theme switcher applet (`~/.local/bin/hyprtheme-gui`) with 10 built-in themes in `~/.config/hyprtheme/themes/*.json`. Generates live runtime configs into `~/.local/state/hyprtheme/current/` so switching themes keeps `git status` clean.
+- **`rclone/`** — User `systemd` service (`rclone-dropbox.service`) + mount wrapper (`~/.local/bin/rclone-dropbox-mount`) mounting `Dropbox:` to `~/Dropbox` with `--vfs-cache-mode full` for KeePassXC on ARM64/Ubuntu (automatically skipped on Arch where native `x86_64` `dropbox` is installed).
 
 ## Adding a New Tool
 

@@ -18,6 +18,7 @@ PACKAGES=(
   hyprpaper
   hyprtheme
   nvim
+  rclone
   swaync
   swayosd
   switch-theme

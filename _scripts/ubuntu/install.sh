@@ -16,7 +16,7 @@ APT_PACKAGES=(
   git curl wget unzip stow build-essential
   python3 python3-pip python3-venv
   nodejs npm golang-go
-  fzf ripgrep foot keepassxc waybar wofi xclip
+  fzf ripgrep foot keepassxc waybar wofi xclip rclone fuse3
 )
 MISSING=()
 for pkg in "${APT_PACKAGES[@]}"; do

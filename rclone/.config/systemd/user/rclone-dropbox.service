@@ -1,0 +1,19 @@
+[Unit]
+Description=Rclone FUSE mount for Dropbox (KeePassXC & offline VFS cache)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+ConditionPathExists=%h/.config/rclone/rclone.conf
+
+[Service]
+Type=simple
+# Skip cleanly on Arch (or any machine) where native x86_64 `dropbox` client is installed,
+# or if the `Dropbox:` remote is not configured in rclone.
+ExecCondition=/bin/sh -c '! command -v dropbox >/dev/null 2>&1 && command -v rclone >/dev/null 2>&1 && rclone listremotes 2>/dev/null | grep -qx "Dropbox:"'
+ExecStart=%h/.local/bin/rclone-dropbox-mount
+ExecStop=/bin/sh -c 'fusermount3 -uz "$HOME/Dropbox" 2>/dev/null || fusermount -uz "$HOME/Dropbox" 2>/dev/null || true'
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=default.target

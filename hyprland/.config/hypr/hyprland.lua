@@ -128,7 +128,9 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd("swaync")
 	hl.exec_cmd("hypridle")
 	hl.exec_cmd("command -v dropbox >/dev/null && dropbox")
-	hl.exec_cmd("keepassxc")
+	hl.exec_cmd(
+		'if ! command -v dropbox >/dev/null 2>&1; then for _ in 1 2 3 4 5 6; do mountpoint -q "$HOME/Dropbox" 2>/dev/null && break; sleep 0.5; done; fi; exec keepassxc'
+	)
 	hl.exec_cmd("command -v corectrl >/dev/null && corectrl")
 
 	if is_laptop then

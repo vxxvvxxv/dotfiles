@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MOUNT_DIR="${RCLONE_DROPBOX_DIR:-$HOME/Dropbox}"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/rclone"
+REMOTE_NAME="${RCLONE_DROPBOX_REMOTE:-Dropbox:}"
+
+# Clean up stale or broken FUSE mount ("Transport endpoint is not connected") before mounting
+if mountpoint -q "$MOUNT_DIR" 2>/dev/null || ! ls "$MOUNT_DIR" >/dev/null 2>&1; then
+  fusermount3 -uz "$MOUNT_DIR" 2>/dev/null || fusermount -uz "$MOUNT_DIR" 2>/dev/null || true
+fi
+
+mkdir -p "$MOUNT_DIR" "$CACHE_DIR"
+
+# Background pre-warm of KeePassXC database(s) into local VFS SSD cache once mount is ready
+(
+  for _ in $(seq 1 20); do
+    if mountpoint -q "$MOUNT_DIR" 2>/dev/null; then
+      for kp_ini in "${XDG_CONFIG_HOME:-$HOME/.config}/keepassxc/keepassxc.ini" "${XDG_CACHE_HOME:-$HOME/.cache}/keepassxc/keepassxc.ini"; do
+        [ -f "$kp_ini" ] || continue
+        grep -E '^Last(Opened)?Databases=' "$kp_ini" 2>/dev/null \
+          | cut -d= -f2- \
+          | tr ',' '\n' \
+          | while IFS= read -r db_path; do
+              db_path="${db_path#"${db_path%%[![:space:]]*}"}"
+              db_path="${db_path%"${db_path##*[![:space:]]}"}"
+              if [[ -n "$db_path" && "$db_path" == "$MOUNT_DIR/"* && -f "$db_path" ]]; then
+                cat "$db_path" >/dev/null 2>&1 || true
+              fi
+            done
+      done
+      for kdbx in "$MOUNT_DIR"/*.kdbx "$MOUNT_DIR"/*/*.kdbx; do
+        [ -f "$kdbx" ] && cat "$kdbx" >/dev/null 2>&1 || true
+      done
+      break
+    fi
+    sleep 1
+  done
+) &
+
+exec rclone mount "$REMOTE_NAME" "$MOUNT_DIR" \
+  --cache-dir "$CACHE_DIR" \
+  --vfs-cache-mode full \
+  --vfs-cache-max-age 720h \
+  --vfs-cache-max-size 10G \
+  --vfs-write-back 5s \
+  --dir-cache-time 72h \
+  --poll-interval 30s \
+  --attr-timeout 1s \
+  --tpslimit 10 \
+  --tpslimit-burst 10 \
+  --log-level NOTICE
