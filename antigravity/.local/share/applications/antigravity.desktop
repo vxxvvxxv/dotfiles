@@ -2,7 +2,7 @@
 Name=Antigravity
 Comment=Experience liftoff
 GenericName=Agentic Platform
-Exec=/home/sokol/.local/bin/antigravity --gtk-version=4 %U
+Exec=antigravity --gtk-version=4 %U
 Icon=antigravity
 Type=Application
 StartupNotify=true
