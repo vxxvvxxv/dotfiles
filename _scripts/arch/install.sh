@@ -4,8 +4,11 @@ set -euo pipefail
 # yay
 # sudo pacman -S --needed git base-devel && git clone https://aur.archlinux.org/yay.git && cd yay && makepkg -si
 
+# sync official repos first (avoid 404s and partial upgrades)
+sudo pacman -Syu
+
 # tools
-yay -S neovim \
+yay -S --needed neovim \
   ttf-nerd-fonts-symbols \
   ttf-jetbrains-mono-nerd \
   ttf-cascadia-code-nerd \
@@ -44,7 +47,7 @@ yay -S neovim \
   darkman
 
 # env
-yay -S hyprland \
+yay -S --needed hyprland \
   hyprcwd-git \
   hypridle \
   hyprlock \
@@ -88,7 +91,7 @@ EOF
 fi
 
 # work
-yay -S aws-cli-v2 \
+yay -S --needed aws-cli-v2 \
   aws-session-manager-plugin \
   google-chrome \
   slack-desktop \
