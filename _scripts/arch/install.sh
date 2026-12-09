@@ -75,10 +75,26 @@ yay -S hyprland \
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 bash "$SCRIPT_DIR/../../hyprland/.config/hypr/build-hyprspace.sh"
 
+# pritunl official pacman repo (AUR pritunl-client-electron is outdated; pritunl-client-bin is CLI-only)
+if ! grep -q '^\[pritunl\]' /etc/pacman.conf; then
+  sudo tee -a /etc/pacman.conf >/dev/null <<'EOF'
+
+[pritunl]
+Server = https://repo.pritunl.com/stable/pacman
+EOF
+  curl -fsSL https://raw.githubusercontent.com/pritunl/pgp/master/pritunl_repo_pub.asc | sudo pacman-key --add -
+  sudo pacman-key --lsign-key 7568D9BB55FF9E5287D586017AE645C0CF8E292A
+  sudo pacman -Sy
+fi
+
 # work
 yay -S aws-cli-v2 \
   aws-session-manager-plugin \
   google-chrome \
   slack-desktop \
   postman-bin \
-  telegram-desktop
+  telegram-desktop \
+  wireguard-tools \
+  pritunl/pritunl-client-electron
+
+sudo systemctl enable --now pritunl-client.service

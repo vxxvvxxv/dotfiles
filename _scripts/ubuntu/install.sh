@@ -13,10 +13,11 @@ echo "=== Installing packages (arch: $ARCH) ==="
 
 # --- apt packages ---
 APT_PACKAGES=(
-  git curl wget unzip stow build-essential
+  git curl wget unzip stow build-essential gnupg
   python3 python3-pip python3-venv
   nodejs npm golang-go
   fzf ripgrep foot keepassxc waybar wofi xclip rclone fuse3
+  openvpn wireguard-tools net-tools iptables libxss1
 )
 MISSING=()
 for pkg in "${APT_PACKAGES[@]}"; do
@@ -264,4 +265,79 @@ if snap list postman &>/dev/null 2>&1; then
     echo "   already installed"
 else
     sudo snap install postman
+fi
+
+# --- pritunl-client ---
+echo "-> pritunl-client"
+if command -v pritunl-client-electron &>/dev/null && command -v pritunl-client &>/dev/null && [ -x /usr/bin/pritunl-client-service ]; then
+    echo "   already installed: $(pritunl-client version 2>/dev/null || echo 'ok')"
+else
+    if [ "$ARCH" = "amd64" ]; then
+        UBUNTU_CODENAME=$(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
+        sudo install -d -m 0755 /usr/share/keyrings
+        curl -fsSL https://raw.githubusercontent.com/pritunl/pgp/master/pritunl_repo_pub.asc \
+            | sudo gpg --dearmor --yes -o /usr/share/keyrings/pritunl.gpg
+        echo "deb [signed-by=/usr/share/keyrings/pritunl.gpg] https://repo.pritunl.com/stable/apt ${UBUNTU_CODENAME} main" \
+            | sudo tee /etc/apt/sources.list.d/pritunl.list >/dev/null
+        sudo apt-get update
+        sudo apt-get install -y pritunl-client-electron
+        sudo systemctl enable --now pritunl-client.service
+    else
+        # Pritunl APT repo only publishes amd64 packages; build native arm64 daemon + CLI/TUI + Electron GUI from release tag
+        PRITUNL_VERSION=$(curl -fsSL https://api.github.com/repos/pritunl/pritunl-client/releases/latest | grep -oP '"tag_name":\s*"\K[^"]+')
+        PRITUNL_TMP=$(mktemp -d)
+        echo "   building native ${ARCH} pritunl-client v${PRITUNL_VERSION}..."
+        curl -fsSL "https://github.com/pritunl/pritunl-client/archive/refs/tags/${PRITUNL_VERSION}.tar.gz" \
+            | tar xz -C "$PRITUNL_TMP" --strip-components=1
+
+        (cd "$PRITUNL_TMP/service" && GOTOOLCHAIN=auto go build -ldflags="-s -w" -o "$PRITUNL_TMP/pritunl-client-service" .)
+        (cd "$PRITUNL_TMP/cli" && GOTOOLCHAIN=auto go build -ldflags="-s -w" -o "$PRITUNL_TMP/pritunl-client" .)
+        (
+            cd "$PRITUNL_TMP/client"
+            npm ci --no-audit --no-fund
+            ./node_modules/.bin/electron-packager . Pritunl \
+                --platform=linux \
+                --arch="$GOARCH" \
+                --out="$PRITUNL_TMP/build" \
+                --overwrite \
+                --prune=true \
+                --ignore='^/(app|main|styles|dist-dev|build)($|/)' \
+                --ignore='^/(build\.sh|build_remote\.sh|package.*\.js|webpack.*\.js|tsconfig\.json|README\.md)$'
+        )
+
+        sudo install -Dm755 "$PRITUNL_TMP/pritunl-client-service" /usr/bin/pritunl-client-service
+        sudo install -Dm755 "$PRITUNL_TMP/pritunl-client" /usr/bin/pritunl-client
+
+        sudo rm -rf /usr/lib/pritunl_client_electron
+        sudo cp -a "$PRITUNL_TMP/build/Pritunl-linux-${GOARCH}" /usr/lib/pritunl_client_electron
+        sudo chown -R root:root /usr/lib/pritunl_client_electron
+        sudo chmod 755 /usr/lib/pritunl_client_electron
+        if [ -f /usr/lib/pritunl_client_electron/chrome-sandbox ]; then
+            sudo chmod 4755 /usr/lib/pritunl_client_electron/chrome-sandbox
+        fi
+
+        sudo tee /usr/bin/pritunl-client-electron >/dev/null <<'EOF'
+#!/usr/bin/env bash
+export ELECTRON_OZONE_PLATFORM_HINT="${ELECTRON_OZONE_PLATFORM_HINT:-auto}"
+exec /usr/lib/pritunl_client_electron/Pritunl "$@"
+EOF
+        sudo chmod 755 /usr/bin/pritunl-client-electron
+
+        sudo install -Dm644 "$PRITUNL_TMP/resources_linux/pritunl-client-electron.desktop" /usr/share/applications/pritunl-client-electron.desktop
+        sudo sed -i 's|^Exec=.*|Exec=/usr/bin/pritunl-client-electron %U|' /usr/share/applications/pritunl-client-electron.desktop
+
+        sudo mkdir -p /usr/share/icons/hicolor
+        sudo cp -r "$PRITUNL_TMP/resources_linux/icons/." /usr/share/icons/hicolor/
+        sudo find /usr/share/icons/hicolor -type d -exec chmod 755 {} +
+        sudo find /usr/share/icons/hicolor -type f -exec chmod 644 {} +
+
+        sudo install -Dm644 "$PRITUNL_TMP/resources_linux/pritunl-client.service" /etc/systemd/system/pritunl-client.service
+        sudo touch /var/log/pritunl-client.log /var/log/pritunl-client.log.1
+        sudo systemctl daemon-reload
+        sudo systemctl enable --now pritunl-client.service
+        sudo gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || true
+        sudo update-desktop-database -q /usr/share/applications 2>/dev/null || true
+
+        rm -rf "$PRITUNL_TMP"
+    fi
 fi
