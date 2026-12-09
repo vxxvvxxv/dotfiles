@@ -98,6 +98,9 @@ hl.config({
 		cm_auto_hdr = 1, -- 1 — автопереключение ТВ в HDR при полноэкранном видео
 		-- cm_fs_passthrough = 1, -- проброс метаданных цвета (для версий Hyprland до 0.55; в 0.55+ работает автоматически)
 	},
+	cursor = {
+		no_hardware_cursors = is_laptop and 2 or 1, -- на AMD Polaris + 10-bit аппаратный KMS-курсор пропадает после обновления aquamarine/mesa
+	},
 })
 
 ---------------------
