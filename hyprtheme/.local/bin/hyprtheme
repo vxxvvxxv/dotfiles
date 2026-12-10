@@ -33,6 +33,7 @@ STATE_DIR = HOME / ".local" / "state" / "hyprtheme"
 CURRENT_DIR = STATE_DIR / "current"
 OVERRIDES_FILE = STATE_DIR / "overrides.json"
 CACHE_WALL_DIR = HOME / ".cache" / "hyprtheme" / "wallpapers"
+USER_WALL_DIR = HOME / "Pictures" / "Wallpapers"
 DEFAULT_THEME_ID = "catppuccin-mocha"
 
 
@@ -47,6 +48,7 @@ def load_overrides() -> dict:
             "smart_single_border": False,
             "oled_bar_safe": False,
             "disable_shadow": False,
+            "wallpaper": "",
         },
         "themes": {},
     }
@@ -141,6 +143,16 @@ def apply_user_overrides(theme: dict, parent_id: str, overrides: dict | None = N
 
     themes_ov = ov.get("themes", {})
     tov = themes_ov.get(parent_id) or themes_ov.get(t["id"]) or {}
+
+    # Custom wallpaper precedence: per-theme override -> global override -> theme JSON -> procedural
+    for cand_wall in (tov.get("wallpaper", ""), g.get("wallpaper", "")):
+        cw = str(cand_wall or "").strip()
+        if cw:
+            cp = Path(os.path.expanduser(cw))
+            if cp.is_file():
+                t["wallpaper"] = str(cp)
+                break
+
     bmode = tov.get("border_mode", "default")
     bcol = str(tov.get("border_color", "")).strip()
 
@@ -1356,6 +1368,103 @@ def ensure_wofi_style_link() -> None:
         pass
 
 
+def apply_wallpaper_live(wallpaper: Path) -> None:
+    """Apply wallpaper immediately via awww (if daemon active) or hyprpaper."""
+    wall_str = str(wallpaper)
+    if shutil.which("awww") and subprocess.run(["pgrep", "-x", "awww-daemon"], stdout=subprocess.DEVNULL).returncode == 0:
+        subprocess.run(
+            [
+                "awww",
+                "img",
+                wall_str,
+                "--transition-type",
+                "grow",
+                "--transition-pos",
+                "0.5,0.5",
+                "--transition-fps",
+                "60",
+                "--transition-duration",
+                "0.7",
+            ],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return
+
+    if not (os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or shutil.which("hyprctl")):
+        return
+
+    if shutil.which("hyprpaper") and subprocess.run(["pgrep", "-x", "hyprpaper"], stdout=subprocess.DEVNULL).returncode != 0:
+        subprocess.run(
+            ["hyprctl", "dispatch", "function() hl.exec_cmd('hyprpaper') end"],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        time.sleep(0.35)
+
+    # Hyprpaper 0.8+ handles preload/unload automatically on `wallpaper`; fallback to preload+unload for 0.7
+    res = subprocess.run(
+        ["hyprctl", "hyprpaper", "wallpaper", f",{wall_str}"],
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if res.returncode != 0:
+        subprocess.run(
+            ["hyprctl", "hyprpaper", "preload", wall_str],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        subprocess.run(
+            ["hyprctl", "hyprpaper", "wallpaper", f",{wall_str}"],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        subprocess.run(
+            ["hyprctl", "hyprpaper", "unload", "unused"],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+
+def apply_wallpaper_only(theme_id: str, mode_override: str | None = None, reload_apps: bool = True) -> Path:
+    """Fast flicker-free wallpaper update (syncs hyprpaper, hyprlock, and state.json only)."""
+    parent = load_theme_by_id(theme_id)
+    raw_theme, mode = resolve_effective_theme(parent, mode_override=mode_override)
+    overrides = load_overrides()
+    theme = apply_user_overrides(raw_theme, parent["id"], overrides)
+
+    CURRENT_DIR.mkdir(parents=True, exist_ok=True)
+    wallpaper = ensure_wallpaper(theme)
+
+    write_atomic(CURRENT_DIR / "hyprlock.conf", generate_hyprlock_conf(theme, wallpaper))
+    write_atomic(
+        CURRENT_DIR / "hyprpaper.conf",
+        f"preload = {wallpaper}\nwallpaper = , {wallpaper}\n",
+    )
+    st = get_current_state()
+    st.update(
+        {
+            "id": parent["id"],
+            "name": parent["name"],
+            "effective_id": theme["id"],
+            "effective_name": theme["name"],
+            "mode": mode,
+            "wallpaper": str(wallpaper),
+        }
+    )
+    write_atomic(STATE_DIR / "state.json", json.dumps(st, ensure_ascii=False, indent=2))
+
+    if reload_apps:
+        apply_wallpaper_live(wallpaper)
+    return wallpaper
+
+
 def apply_theme(theme_id: str, mode_override: str | None = None, reload_apps: bool = True, sync_gtk: bool = True) -> None:
     parent = load_theme_by_id(theme_id)
     raw_theme, mode = resolve_effective_theme(parent, mode_override=mode_override)
@@ -1432,12 +1541,7 @@ def apply_theme(theme_id: str, mode_override: str | None = None, reload_apps: bo
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        subprocess.run(
-            ["hyprctl", "hyprpaper", "wallpaper", f",{wallpaper}"],
-            check=False,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        apply_wallpaper_live(wallpaper)
 
     # 3) Waybar (USR2 reloads both config.jsonc includes and style.css cleanly; respawn if not running)
     if subprocess.run(["pkill", "-USR2", "-x", "waybar"], check=False, stderr=subprocess.DEVNULL).returncode != 0:
@@ -1594,7 +1698,14 @@ def main() -> None:
     p_sync.add_argument("mode", choices=["dark", "light"])
 
     sub.add_parser("menu", help="Быстрое меню выбора темы в Wofi")
-    sub.add_parser("gui", help="Открыть/скрыть графический апплет выбора тем")
+    p_gui = sub.add_parser("gui", help="Открыть/скрыть графический апплет выбора тем и обоев")
+    p_gui.add_argument("--tab", choices=["themes", "wallpapers"], default="themes", help="Какую вкладку открыть")
+    sub.add_parser("wallpapers", help="Открыть сразу вкладку обоев в графическом апплете")
+
+    p_wall = sub.add_parser("wallpaper", help="Задать или сбросить обои (current | global | <theme_id> | status)")
+    p_wall.add_argument("target", nargs="?", default="status", help="current | global | <theme_id> | status")
+    p_wall.add_argument("value", nargs="?", default="", help="Путь к изображению или reset/default")
+    p_wall.add_argument("--no-reload", action="store_true")
 
     p_new = sub.add_parser("new", help="Создать новую тему на базе существующей")
     p_new.add_argument("new_id")
@@ -1648,7 +1759,7 @@ def main() -> None:
             cur_theme = eff.get("cursor_theme", "catppuccin-mocha-dark-cursors")
             cur_size = str(eff.get("cursor_size", 24))
             subprocess.run(["hyprctl", "setcursor", cur_theme, cur_size], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            subprocess.run(["hyprctl", "hyprpaper", "wallpaper", f",{wall}"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            apply_wallpaper_live(wall)
     elif cmd == "set":
         apply_theme(args.theme_id, mode_override=args.mode, reload_apps=not args.no_reload)
     elif cmd == "sync-mode":
@@ -1658,12 +1769,71 @@ def main() -> None:
             apply_theme(parent["id"], mode_override=args.mode, sync_gtk=False)
     elif cmd == "menu":
         cmd_menu()
-    elif cmd == "gui":
+    elif cmd in ("gui", "wallpapers"):
         gui_bin = HOME / ".local" / "bin" / "hyprtheme-gui"
+        tab = "wallpapers" if cmd == "wallpapers" else getattr(args, "tab", "themes")
         if gui_bin.is_file():
-            os.execv(str(gui_bin), [str(gui_bin)])
+            os.execv(str(gui_bin), [str(gui_bin), "--tab", tab])
         else:
             cmd_menu()
+    elif cmd == "wallpaper":
+        st = get_current_state()
+        cur_id = st.get("id", DEFAULT_THEME_ID)
+        target = args.target.strip()
+        if target == "status" or not args.value:
+            ov = load_overrides()
+            print(
+                json.dumps(
+                    {
+                        "active_theme": cur_id,
+                        "current_wallpaper": st.get("wallpaper", ""),
+                        "global_wallpaper": ov.get("global", {}).get("wallpaper", ""),
+                        "theme_wallpaper": ov.get("themes", {}).get(cur_id, {}).get("wallpaper", ""),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return
+
+        val = args.value.strip()
+        ov = load_overrides()
+        ov.setdefault("global", {})
+        ov.setdefault("themes", {})
+        is_reset = val.lower() in ("reset", "default", "auto", "none", "clear")
+
+        resolved_path = ""
+        if not is_reset:
+            p = Path(os.path.expanduser(val)).resolve()
+            if not p.is_file():
+                print(f"Ошибка: файл обоев не найден: {p}", file=sys.stderr)
+                sys.exit(1)
+            resolved_path = str(p)
+
+        if target == "global":
+            ov["global"]["wallpaper"] = "" if is_reset else resolved_path
+            save_overrides(ov)
+            wall = apply_wallpaper_only(cur_id, mode_override=st.get("mode"), reload_apps=not args.no_reload)
+            print(f"Глобальные обои: {'сброшены' if is_reset else wall}")
+        else:
+            tid = cur_id if target == "current" else target
+            load_theme_by_id(tid)
+            t_entry = dict(ov["themes"].get(tid, {}))
+            if is_reset:
+                t_entry.pop("wallpaper", None)
+                if t_entry:
+                    ov["themes"][tid] = t_entry
+                else:
+                    ov["themes"].pop(tid, None)
+            else:
+                t_entry["wallpaper"] = resolved_path
+                ov["themes"][tid] = t_entry
+            save_overrides(ov)
+            if tid == cur_id:
+                wall = apply_wallpaper_only(cur_id, mode_override=st.get("mode"), reload_apps=not args.no_reload)
+                print(f"Обои для темы {tid}: {wall}")
+            else:
+                print(f"Обои для темы {tid}: {'сброшены' if is_reset else resolved_path} (сохранено)")
     elif cmd == "new":
         cmd_new(args.new_id, args.base)
     elif cmd == "overrides":

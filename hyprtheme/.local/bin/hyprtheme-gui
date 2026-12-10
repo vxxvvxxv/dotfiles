@@ -9,21 +9,28 @@ protection toggles, and custom theme creation directly from the UI.
 
 from __future__ import annotations
 
+import concurrent.futures
+import hashlib
 import json
 import math
 import os
+import random
 import shutil
 import signal
 import subprocess
 import sys
 import threading
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
 HOME = Path.home()
 THEMES_DIR = HOME / ".config" / "hyprtheme" / "themes"
@@ -31,7 +38,37 @@ STATE_DIR = HOME / ".local" / "state" / "hyprtheme"
 STATE_FILE = STATE_DIR / "state.json"
 OVERRIDES_FILE = STATE_DIR / "overrides.json"
 HYPRTHEME_BIN = HOME / ".local" / "bin" / "hyprtheme"
+USER_WALL_DIR = HOME / "Pictures" / "Wallpapers"
+LOCAL_BG_DIR = HOME / ".config" / "backgrounds"
+THUMBS_DIR = HOME / ".cache" / "hyprtheme" / "thumbs"
 PID_FILE = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "hyprtheme-gui.pid"
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+HTTP_HEADERS = {"User-Agent": "hyprtheme-gui/1.0 (+https://github.com/vxxvvxxv/dotfiles)"}
+
+# Official Wallhaven API v1 29-color dominant palette
+WALLHAVEN_PALETTE = [
+    "660000", "990000", "cc0000", "cc3333", "ea4c88", "993399", "663399",
+    "333399", "0066cc", "0099cc", "66cccc", "77cc33", "669900", "336600",
+    "666600", "999900", "cccc33", "ffff00", "ffcc33", "ff9900", "ff6600",
+    "cc6633", "996633", "663300", "000000", "999999", "cccccc", "ffffff",
+    "424153",
+]
+WALLHAVEN_GRAYS = {"000000", "999999", "cccccc", "ffffff", "424153"}
+
+WALLPAPER_MOODS = [
+    ("toplist", "✨ Топ", "", "toplist"),
+    ("minimal", "🧘 Минимализм", "minimalism", "favorites"),
+    ("arch", "🏛️ Архитектура", "architecture", "favorites"),
+    ("nature", "🌲 Природа", "nature landscape", "favorites"),
+    ("space", "🌌 Космос", "space nebula", "favorites"),
+    ("japan", "⛩️ Япония", "japanese aesthetic", "favorites"),
+    ("cyber", "🌃 Киберпанк", "cyberpunk neon", "favorites"),
+    ("oled", "🌑 Тёмный OLED", "dark minimal black", "favorites"),
+    ("abstract", "🎨 Абстракция", "abstract geometry", "favorites"),
+    ("bing", "🌅 Фото дня 4K", "", "bing"),
+    ("local", "📁 Мои обои", "", "local"),
+]
 
 WAYBAR_LABELS = {
     "islands": "3 острова",
@@ -74,6 +111,46 @@ APP_CSS = """
     min-width: 22px;
     padding: 2px;
     border-radius: 999px;
+}
+.mood-chip {
+    min-height: 26px;
+    padding: 2px 10px;
+    font-size: 12px;
+    border-radius: 999px;
+}
+.wall-card {
+    padding: 6px;
+    border-radius: 12px;
+    background: alpha(@card_bg_color, 0.9);
+    border: 1px solid alpha(@borders, 0.65);
+    transition: border-color 150ms ease, background-color 150ms ease;
+}
+.wall-card:hover {
+    border-color: @accent_bg_color;
+    background: alpha(@card_bg_color, 1.0);
+}
+.wall-card-active {
+    border: 2px solid @accent_bg_color;
+}
+.wall-thumb {
+    border-radius: 8px;
+    background: alpha(@window_bg_color, 0.6);
+}
+.wall-badge {
+    background: rgba(0, 0, 0, 0.72);
+    color: #ffffff;
+    border-radius: 6px;
+    padding: 2px 7px;
+    font-size: 10.5px;
+    font-weight: 700;
+}
+.wall-badge-active {
+    background: #16a34a;
+    color: #ffffff;
+    border-radius: 6px;
+    padding: 2px 7px;
+    font-size: 10.5px;
+    font-weight: 700;
 }
 """
 
@@ -132,18 +209,27 @@ def load_themes() -> list[dict]:
     return items
 
 
-def read_active_id() -> str:
+def read_state() -> dict:
     if STATE_FILE.is_file():
         try:
-            return json.loads(STATE_FILE.read_text(encoding="utf-8")).get("id", "catppuccin-mocha")
+            return json.loads(STATE_FILE.read_text(encoding="utf-8"))
         except Exception:
             pass
-    return "catppuccin-mocha"
+    return {"id": "catppuccin-mocha", "effective_id": "catppuccin-mocha", "mode": "dark", "wallpaper": ""}
+
+
+def read_active_id() -> str:
+    return read_state().get("id", "catppuccin-mocha")
 
 
 def read_overrides() -> dict:
     base = {
-        "global": {"smart_single_border": False, "oled_bar_safe": False, "disable_shadow": False},
+        "global": {
+            "smart_single_border": False,
+            "oled_bar_safe": False,
+            "disable_shadow": False,
+            "wallpaper": "",
+        },
         "themes": {},
     }
     if OVERRIDES_FILE.is_file():
@@ -157,6 +243,159 @@ def read_overrides() -> dict:
         except Exception:
             pass
     return base
+
+
+def snap_to_wallhaven_color(hex_color: str) -> str:
+    """Snap an arbitrary #RRGGBB hex to the closest official Wallhaven dominant color."""
+    r, g, b = hex_rgb(hex_color)
+    r_i, g_i, b_i = r * 255.0, g * 255.0, b * 255.0
+    mx, mn = max(r, g, b), min(r, g, b)
+    sat = 0.0 if mx == 0 else (mx - mn) / mx
+    candidates = WALLHAVEN_PALETTE if sat < 0.18 else [c for c in WALLHAVEN_PALETTE if c not in WALLHAVEN_GRAYS]
+
+    best = "0066cc"
+    best_dist = float("inf")
+    for cand in candidates:
+        cr, cg, cb = hex_rgb(cand)
+        cr_i, cg_i, cb_i = cr * 255.0, cg * 255.0, cb * 255.0
+        rmean = (r_i + cr_i) / 2.0
+        dr, dg, db = r_i - cr_i, g_i - cg_i, b_i - cb_i
+        dist = (2.0 + rmean / 256.0) * dr * dr + 4.0 * dg * dg + (2.0 + (255.0 - rmean) / 256.0) * db * db
+        if dist < best_dist:
+            best_dist = dist
+            best = cand
+    return best
+
+
+def fetch_json_url(url: str, timeout: float = 12.0) -> dict:
+    req = urllib.request.Request(url, headers=HTTP_HEADERS)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def download_file_atomic(url: str, dest: Path, timeout: float = 25.0) -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.is_file() and dest.stat().st_size > 0:
+        return dest
+    req = urllib.request.Request(url, headers=HTTP_HEADERS)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = resp.read()
+    tmp.write_bytes(data)
+    tmp.replace(dest)
+    return dest
+
+
+def fetch_wallhaven(
+    query: str = "",
+    sorting: str = "toplist",
+    uhd_only: bool = True,
+    color_hex: str = "",
+    page: int = 1,
+    seed: str = "",
+) -> tuple[list[dict], int]:
+    params: dict[str, str] = {
+        "purity": "100",
+        "categories": "100",  # General (clean photography & design; set 110 if anime desired)
+        "sorting": sorting,
+        "page": str(page),
+    }
+    if sorting == "toplist":
+        params["topRange"] = "1M"
+    if sorting == "random" and seed:
+        params["seed"] = seed
+    if query.strip():
+        params["q"] = query.strip()
+        params["categories"] = "110"
+    if uhd_only:
+        params["atleast"] = "3840x2160"
+        params["ratios"] = "16x9,16x10"
+    else:
+        params["atleast"] = "1920x1080"
+    if color_hex:
+        params["colors"] = color_hex.lstrip("#").lower()
+
+    url = "https://wallhaven.cc/api/v1/search?" + urllib.parse.urlencode(params)
+    payload = fetch_json_url(url)
+    items = []
+    for row in payload.get("data", []):
+        wid = row.get("id", "")
+        full_url = row.get("path", "")
+        thumb_url = row.get("thumbs", {}).get("large") or row.get("thumbs", {}).get("small") or full_url
+        res = row.get("resolution", "")
+        ext = Path(urllib.parse.urlparse(full_url).path).suffix.lower() or ".jpg"
+        items.append(
+            {
+                "id": f"wh-{wid}",
+                "source": "wallhaven",
+                "title": f"Wallhaven #{wid}",
+                "badge": f"{res} · {ext.lstrip('.').upper()}",
+                "thumb_url": thumb_url,
+                "full_url": full_url,
+                "save_name": f"wallhaven-{wid}{ext}",
+                "local_path": str(USER_WALL_DIR / f"wallhaven-{wid}{ext}"),
+            }
+        )
+    last_page = int(payload.get("meta", {}).get("last_page", 1))
+    return items, last_page
+
+
+def fetch_bing_daily() -> list[dict]:
+    url = "https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-US"
+    payload = fetch_json_url(url)
+    items = []
+    for img in payload.get("images", []):
+        urlbase = img.get("urlbase", "")
+        if not urlbase:
+            continue
+        date_str = img.get("startdate", "daily")
+        title = img.get("title") or img.get("copyright", "").split("(")[0].strip() or f"Bing {date_str}"
+        full_url = f"https://www.bing.com{urlbase}_UHD.jpg"
+        thumb_url = f"https://www.bing.com{urlbase}_640x360.jpg"
+        save_name = f"bing-{date_str}.jpg"
+        items.append(
+            {
+                "id": f"bing-{date_str}",
+                "source": "bing",
+                "title": title,
+                "badge": f"Bing 4K · {date_str}",
+                "thumb_url": thumb_url,
+                "full_url": full_url,
+                "save_name": save_name,
+                "local_path": str(USER_WALL_DIR / save_name),
+            }
+        )
+    return items
+
+
+def scan_local_wallpapers() -> list[dict]:
+    files: list[Path] = []
+    seen: set[Path] = set()
+    for base in (USER_WALL_DIR, LOCAL_BG_DIR):
+        if not base.is_dir():
+            continue
+        for p in base.rglob("*"):
+            if p.is_file() and p.suffix.lower() in IMAGE_EXTS:
+                rp = p.resolve()
+                if rp not in seen:
+                    seen.add(rp)
+                    files.append(rp)
+    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    items = []
+    for p in files[:120]:
+        items.append(
+            {
+                "id": f"local-{hashlib.sha1(str(p).encode()).hexdigest()[:10]}",
+                "source": "local",
+                "title": p.stem,
+                "badge": p.suffix.lstrip(".").upper(),
+                "thumb_url": "",
+                "full_url": "",
+                "save_name": p.name,
+                "local_path": str(p),
+            }
+        )
+    return items
 
 
 class ColorDotArea(Gtk.DrawingArea):
@@ -323,10 +562,501 @@ class ThemePreviewArea(Gtk.DrawingArea):
             ctx.fill()
 
 
+class WallpapersTab(Gtk.Box):
+    """Native GTK4 wallpaper browser: Wallhaven 4K + Moods + Theme Color + Bing Daily + Local."""
+
+    def __init__(self, window: HyprthemeWindow) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.win = window
+        self.loaded_once = False
+        self.active_mood = "toplist"
+        self.scope = "current"  # "current" | "global"
+        self.page = 1
+        self.last_page = 1
+        self.random_seed = ""
+        self.req_gen = 0
+        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=6)
+        self.items: list[dict] = []
+
+        # Top toolbar
+        toolbar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        toolbar.set_margin_top(10)
+        toolbar.set_margin_bottom(8)
+        toolbar.set_margin_start(14)
+        toolbar.set_margin_end(14)
+
+        # Row 1: Search + Match theme color + 4K toggle + Random
+        search_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.search_entry = Gtk.SearchEntry(
+            placeholder_text="Поиск на Wallhaven (architecture, mountains, cyberpunk, minimal...)"
+        )
+        self.search_entry.set_hexpand(True)
+        self.search_entry.connect("activate", lambda _e: self.load_feed(reset=True))
+        search_row.append(self.search_entry)
+
+        search_btn = Gtk.Button(label="Найти")
+        search_btn.add_css_class("suggested-action")
+        search_btn.connect("clicked", lambda _b: self.load_feed(reset=True))
+        search_row.append(search_btn)
+
+        self.color_match_btn = Gtk.ToggleButton(label="🎨 Под цвет темы")
+        self.color_match_btn.connect("toggled", lambda _b: self._on_filter_changed())
+        search_row.append(self.color_match_btn)
+
+        self.uhd_btn = Gtk.ToggleButton(label="4K+")
+        self.uhd_btn.set_active(True)
+        self.uhd_btn.set_tooltip_text("Только обои 3840×2160+ (16:9 / 16:10)")
+        self.uhd_btn.connect("toggled", lambda _b: self._on_filter_changed())
+        search_row.append(self.uhd_btn)
+
+        rand_btn = Gtk.Button(label="🎲")
+        rand_btn.set_tooltip_text("Случайная подборка обоев")
+        rand_btn.connect("clicked", self._on_random_clicked)
+        search_row.append(rand_btn)
+        toolbar.append(search_row)
+
+        # Row 2: Mood & Sphere filter chips (wrapped flow)
+        mood_flow = Gtk.FlowBox()
+        mood_flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        mood_flow.set_row_spacing(5)
+        mood_flow.set_column_spacing(5)
+        mood_flow.set_homogeneous(False)
+        self.mood_buttons: dict[str, Gtk.ToggleButton] = {}
+        for mid, mlabel, _mq, _msort in WALLPAPER_MOODS:
+            mb = Gtk.ToggleButton(label=mlabel)
+            mb.add_css_class("mood-chip")
+            mb.set_active(mid == self.active_mood)
+            mb.connect("toggled", self._on_mood_toggled, mid)
+            self.mood_buttons[mid] = mb
+            mood_flow.append(mb)
+        toolbar.append(mood_flow)
+
+        # Row 3: Scope & local/reset controls banner
+        ctrl_banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        ctrl_banner.add_css_class("oled-banner")
+
+        scope_lbl = Gtk.Label(label="Применять:", xalign=0.0)
+        scope_lbl.add_css_class("caption-heading")
+        ctrl_banner.append(scope_lbl)
+
+        scope_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        scope_box.add_css_class("linked")
+        self.scope_theme_btn = Gtk.ToggleButton(label="Только к теме")
+        self.scope_theme_btn.add_css_class("border-chip")
+        self.scope_theme_btn.set_active(True)
+        self.scope_theme_btn.connect("toggled", self._on_scope_toggled, "current")
+        self.scope_global_btn = Gtk.ToggleButton(label="Ко всем темам")
+        self.scope_global_btn.add_css_class("border-chip")
+        self.scope_global_btn.set_group(self.scope_theme_btn)
+        self.scope_global_btn.connect("toggled", self._on_scope_toggled, "global")
+        scope_box.append(self.scope_theme_btn)
+        scope_box.append(self.scope_global_btn)
+        ctrl_banner.append(scope_box)
+
+        self.cur_wall_lbl = Gtk.Label(label="", xalign=0.0)
+        self.cur_wall_lbl.add_css_class("caption")
+        self.cur_wall_lbl.add_css_class("dim-label")
+        self.cur_wall_lbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        self.cur_wall_lbl.set_hexpand(True)
+        ctrl_banner.append(self.cur_wall_lbl)
+
+        pick_btn = Gtk.Button(label="+ Файл")
+        pick_btn.add_css_class("border-chip")
+        pick_btn.set_tooltip_text("Выбрать локальный файл изображения и установить как обои")
+        pick_btn.connect("clicked", self._on_pick_local_file)
+        ctrl_banner.append(pick_btn)
+
+        dir_btn = Gtk.Button(label="📂")
+        dir_btn.add_css_class("border-chip")
+        dir_btn.add_css_class("flat")
+        dir_btn.set_tooltip_text(f"Открыть папку {USER_WALL_DIR}")
+        dir_btn.connect("clicked", self._on_open_wall_dir)
+        ctrl_banner.append(dir_btn)
+
+        reset_btn = Gtk.Button(label="↺ Процедурные")
+        reset_btn.add_css_class("border-chip")
+        reset_btn.set_tooltip_text("Сбросить кастомные обои и вернуть встроенные обои темы")
+        reset_btn.connect("clicked", self._on_reset_wallpaper)
+        ctrl_banner.append(reset_btn)
+
+        toolbar.append(ctrl_banner)
+        self.append(toolbar)
+
+        # Scrollable thumbnail grid + Load More button
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_vexpand(True)
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+
+        content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        content_box.set_margin_top(4)
+        content_box.set_margin_bottom(14)
+        content_box.set_margin_start(14)
+        content_box.set_margin_end(14)
+
+        self.spinner_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.spinner_box.set_halign(Gtk.Align.CENTER)
+        self.spinner_box.set_margin_top(16)
+        self.spinner = Gtk.Spinner()
+        self.spinner_lbl = Gtk.Label(label="Загрузка обоев...")
+        self.spinner_lbl.add_css_class("dim-label")
+        self.spinner_box.append(self.spinner)
+        self.spinner_box.append(self.spinner_lbl)
+        self.spinner_box.set_visible(False)
+        content_box.append(self.spinner_box)
+
+        self.empty_lbl = Gtk.Label(label="", wrap=True)
+        self.empty_lbl.add_css_class("dim-label")
+        self.empty_lbl.set_margin_top(24)
+        self.empty_lbl.set_visible(False)
+        content_box.append(self.empty_lbl)
+
+        self.flow = Gtk.FlowBox()
+        self.flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.flow.set_homogeneous(True)
+        self.flow.set_min_children_per_line(2)
+        self.flow.set_max_children_per_line(3)
+        self.flow.set_row_spacing(10)
+        self.flow.set_column_spacing(10)
+        content_box.append(self.flow)
+
+        self.more_btn = Gtk.Button(label="Загрузить ещё обои")
+        self.more_btn.set_halign(Gtk.Align.CENTER)
+        self.more_btn.set_margin_top(6)
+        self.more_btn.set_visible(False)
+        self.more_btn.connect("clicked", lambda _b: self.load_feed(reset=False))
+        content_box.append(self.more_btn)
+
+        scrolled.set_child(content_box)
+        self.append(scrolled)
+
+        self.refresh_theme_context()
+
+    def ensure_loaded(self) -> None:
+        if not self.loaded_once:
+            self.loaded_once = True
+            self.load_feed(reset=True)
+
+    def _effective_accent_hex(self) -> str:
+        tov = self.win.overrides.get("themes", {}).get(self.win.active_id, {})
+        if tov.get("border_mode") == "color" and len(str(tov.get("border_color", "")).lstrip("#")) == 6:
+            return "#" + str(tov["border_color"]).lstrip("#").lower()
+        for t in self.win.themes:
+            if t["id"] == self.win.active_id:
+                return t["colors"]["accent1"]
+        return "#89b4fa"
+
+    def refresh_theme_context(self) -> None:
+        acc = self._effective_accent_hex()
+        wh_col = snap_to_wallhaven_color(acc)
+        self.color_match_btn.set_tooltip_text(
+            f"Подбирать фото в тон активной темы (акцент {acc} → палитра Wallhaven #{wh_col})"
+        )
+        st = read_state()
+        cur_w = st.get("wallpaper", "")
+        if cur_w:
+            name = Path(cur_w).name
+            is_proc = str(Path(cur_w).parent).endswith("/wallpapers") and ".cache/hyprtheme" in cur_w
+            prefix = "Процедурные" if is_proc else "Активны"
+            self.cur_wall_lbl.set_text(f"{prefix}: {name}")
+        else:
+            self.cur_wall_lbl.set_text("")
+
+    def _on_scope_toggled(self, btn: Gtk.ToggleButton, scope: str) -> None:
+        if btn.get_active():
+            self.scope = scope
+
+    def _on_mood_toggled(self, btn: Gtk.ToggleButton, mid: str) -> None:
+        if not btn.get_active():
+            if self.active_mood == mid:
+                btn.set_active(True)
+            return
+        self.active_mood = mid
+        for k, other in self.mood_buttons.items():
+            if k != mid and other.get_active():
+                other.set_active(False)
+        self.random_seed = ""
+        self.load_feed(reset=True)
+
+    def _on_filter_changed(self) -> None:
+        if self.active_mood in ("bing", "local"):
+            return
+        if self.loaded_once:
+            self.load_feed(reset=True)
+
+    def _on_random_clicked(self, _btn: Gtk.Button) -> None:
+        if self.active_mood in ("bing", "local"):
+            self.mood_buttons["toplist"].set_active(True)
+        self.random_seed = "".join(random.choices("abcdefghijklmnopqrstuvwxyz0123456789", k=6))
+        self.load_feed(reset=True, force_random=True)
+
+    def _clear_grid(self) -> None:
+        child = self.flow.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            self.flow.remove(child)
+            child = nxt
+
+    def load_feed(self, reset: bool = True, force_random: bool = False) -> None:
+        self.req_gen += 1
+        gen = self.req_gen
+
+        if reset:
+            self.page = 1
+            self.items = []
+            self._clear_grid()
+            self.more_btn.set_visible(False)
+            self.empty_lbl.set_visible(False)
+            self.spinner_box.set_visible(True)
+            self.spinner.start()
+        else:
+            self.page += 1
+            self.more_btn.set_sensitive(False)
+
+        mood_meta = next((m for m in WALLPAPER_MOODS if m[0] == self.active_mood), WALLPAPER_MOODS[0])
+        _mid, mlabel, mood_q, mood_sort = mood_meta
+        user_q = self.search_entry.get_text().strip()
+        eff_q = user_q if user_q else mood_q
+        sorting = "random" if (force_random or self.random_seed) else mood_sort
+        if user_q and sorting == "toplist":
+            sorting = "relevance"
+        uhd_only = self.uhd_btn.get_active()
+        color_hex = snap_to_wallhaven_color(self._effective_accent_hex()) if self.color_match_btn.get_active() else ""
+        page = self.page
+        seed = self.random_seed
+
+        self.win.status_label.set_text(f"Загрузка обоев ({mlabel})...")
+
+        def worker() -> None:
+            try:
+                if self.active_mood == "local" and not user_q:
+                    fetched = scan_local_wallpapers()
+                    last_p = 1
+                elif self.active_mood == "bing" and not user_q:
+                    fetched = fetch_bing_daily()
+                    last_p = 1
+                else:
+                    fetched, last_p = fetch_wallhaven(
+                        query=eff_q,
+                        sorting=sorting,
+                        uhd_only=uhd_only,
+                        color_hex=color_hex,
+                        page=page,
+                        seed=seed,
+                    )
+                GLib.idle_add(self._on_feed_loaded, gen, fetched, last_p, reset, "")
+            except Exception as exc:
+                err = str(exc)
+                GLib.idle_add(self._on_feed_loaded, gen, [], 1, reset, err)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_feed_loaded(self, gen: int, fetched: list[dict], last_page: int, reset: bool, error: str) -> bool:
+        if gen != self.req_gen:
+            return False
+        self.spinner.stop()
+        self.spinner_box.set_visible(False)
+        self.more_btn.set_sensitive(True)
+        self.last_page = last_page
+
+        if error:
+            if reset:
+                self.empty_lbl.set_text(
+                    f"Не удалось загрузить онлайн-обои ({error}).\nПроверьте сеть или выберите «📁 Мои обои» / «+ Файл»."
+                )
+                self.empty_lbl.set_visible(True)
+            self.win.status_label.set_text(f"Ошибка загрузки обоев: {error}")
+            return False
+
+        if not fetched and reset:
+            hint = (
+                "В папках ~/Pictures/Wallpapers и ~/.config/backgrounds пока нет изображений.\nНажмите «+ Файл» или выберите онлайн-категорию."
+                if self.active_mood == "local"
+                else "По этим фильтрам ничего не найдено. Попробуйте снять «4K+» или «🎨 Под цвет темы»."
+            )
+            self.empty_lbl.set_text(hint)
+            self.empty_lbl.set_visible(True)
+            self.win.status_label.set_text("Обои не найдены по текущему фильтру")
+            return False
+
+        cur_wall = read_state().get("wallpaper", "")
+        self.items.extend(fetched)
+        for item in fetched:
+            self.flow.append(self._build_wall_card(item, cur_wall, gen))
+
+        is_wh = self.active_mood not in ("bing", "local") or bool(self.search_entry.get_text().strip())
+        self.more_btn.set_visible(is_wh and self.page < self.last_page)
+        self.win.status_label.set_text(f"Показано обоев: {len(self.items)}  ·  Нажмите на карточку, чтобы применить")
+        return False
+
+    def _build_wall_card(self, item: dict, cur_wall: str, gen: int) -> Gtk.Widget:
+        is_active = bool(cur_wall) and Path(cur_wall).resolve() == Path(item["local_path"]).resolve() if Path(item["local_path"]).exists() else False
+
+        btn = Gtk.Button()
+        btn.add_css_class("flat")
+        btn.add_css_class("wall-card")
+        if is_active:
+            btn.add_css_class("wall-card-active")
+        btn.set_tooltip_text(f"Установить обои: {item['title']} ({item['badge']})")
+        btn.connect("clicked", self._on_wallpaper_clicked, item)
+
+        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+
+        overlay = Gtk.Overlay()
+        pic = Gtk.Picture()
+        pic.set_size_request(264, 148)
+        pic.set_content_fit(Gtk.ContentFit.COVER)
+        pic.set_can_shrink(True)
+        pic.add_css_class("wall-thumb")
+        overlay.set_child(pic)
+
+        badge_lbl = Gtk.Label(label=item["badge"])
+        badge_lbl.add_css_class("wall-badge")
+        badge_lbl.set_halign(Gtk.Align.END)
+        badge_lbl.set_valign(Gtk.Align.START)
+        badge_lbl.set_margin_top(6)
+        badge_lbl.set_margin_end(6)
+        overlay.add_overlay(badge_lbl)
+
+        if is_active:
+            act_lbl = Gtk.Label(label="● Активны")
+            act_lbl.add_css_class("wall-badge-active")
+            act_lbl.set_halign(Gtk.Align.START)
+            act_lbl.set_valign(Gtk.Align.START)
+            act_lbl.set_margin_top(6)
+            act_lbl.set_margin_start(6)
+            overlay.add_overlay(act_lbl)
+
+        vbox.append(overlay)
+
+        title_lbl = Gtk.Label(label=item["title"], xalign=0.0)
+        title_lbl.add_css_class("caption")
+        title_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        title_lbl.set_max_width_chars(28)
+        vbox.append(title_lbl)
+
+        btn.set_child(vbox)
+        self._load_thumb_async(item, pic, gen)
+        return btn
+
+    def _load_thumb_async(self, item: dict, pic: Gtk.Picture, gen: int) -> None:
+        def job() -> None:
+            if gen != self.req_gen:
+                return
+            try:
+                if item["source"] == "local":
+                    src = Path(item["local_path"])
+                else:
+                    turl = item["thumb_url"]
+                    ext = Path(urllib.parse.urlparse(turl).path).suffix.lower() or ".jpg"
+                    if ext not in IMAGE_EXTS:
+                        ext = ".jpg"
+                    tname = hashlib.sha1(turl.encode("utf-8")).hexdigest()[:16] + ext
+                    src = download_file_atomic(turl, THUMBS_DIR / tname, timeout=15.0)
+                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(src), 320, 180, True)
+                tex = Gdk.Texture.new_for_pixbuf(pb)
+                if gen == self.req_gen:
+                    GLib.idle_add(pic.set_paintable, tex)
+            except Exception:
+                pass
+
+        self.pool.submit(job)
+
+    def _on_wallpaper_clicked(self, _btn: Gtk.Button, item: dict) -> None:
+        scope = self.scope
+        scope_ru = "для всех тем" if scope == "global" else f"для темы {self.win.active_id}"
+        self.win.status_label.set_text(
+            f"Применение обоев {item['title']}..." if item["source"] == "local" else f"Загрузка 4K обоев {item['title']}..."
+        )
+
+        def worker() -> None:
+            try:
+                if item["source"] == "local":
+                    img_path = Path(item["local_path"])
+                else:
+                    dest = USER_WALL_DIR / item["save_name"]
+                    img_path = download_file_atomic(item["full_url"], dest, timeout=40.0)
+                res = subprocess.run(
+                    [str(HYPRTHEME_BIN), "wallpaper", scope, str(img_path)],
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                if res.returncode == 0:
+                    msg = f"Обои установлены {scope_ru}: {img_path.name}"
+                else:
+                    msg = res.stderr.strip() or "Ошибка установки обоев"
+                GLib.idle_add(self._after_wallpaper_changed, msg)
+            except Exception as exc:
+                GLib.idle_add(self._after_wallpaper_changed, f"Ошибка скачивания обоев: {exc}")
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_pick_local_file(self, _btn: Gtk.Button) -> None:
+        dlg = Gtk.FileDialog(title="Выбрать файл обоев")
+        flt = Gtk.FileFilter()
+        flt.set_name("Изображения (PNG, JPG, WebP, GIF)")
+        for pat in ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.gif"):
+            flt.add_pattern(pat)
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        store.append(flt)
+        dlg.set_filters(store)
+        if USER_WALL_DIR.is_dir():
+            dlg.set_initial_folder(Gio.File.new_for_path(str(USER_WALL_DIR)))
+
+        def on_done(dialog: Gtk.FileDialog, res) -> None:
+            try:
+                gfile = dialog.open_finish(res)
+            except Exception:
+                return
+            if not gfile:
+                return
+            path = gfile.get_path()
+            if not path:
+                return
+            scope = self.scope
+            self.win.status_label.set_text(f"Установка обоев {Path(path).name}...")
+
+            def worker() -> None:
+                subprocess.run([str(HYPRTHEME_BIN), "wallpaper", scope, path], check=False)
+                GLib.idle_add(self._after_wallpaper_changed, f"Обои установлены: {Path(path).name}")
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        dlg.open(self.win, None, on_done)
+
+    def _on_open_wall_dir(self, _btn: Gtk.Button) -> None:
+        USER_WALL_DIR.mkdir(parents=True, exist_ok=True)
+        subprocess.Popen(["xdg-open", str(USER_WALL_DIR)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+    def _on_reset_wallpaper(self, _btn: Gtk.Button) -> None:
+        scope = self.scope
+        self.win.status_label.set_text("Возврат процедурных обоев темы...")
+
+        def worker() -> None:
+            subprocess.run([str(HYPRTHEME_BIN), "wallpaper", scope, "reset"], check=False)
+            GLib.idle_add(self._after_wallpaper_changed, "Возвращены встроенные процедурные обои темы")
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _after_wallpaper_changed(self, msg: str) -> bool:
+        self.win.overrides = read_overrides()
+        self.refresh_theme_context()
+        self.win.status_label.set_text(msg)
+        # Re-render cards if viewing local collection or active badges changed
+        cur_wall = read_state().get("wallpaper", "")
+        if self.active_mood == "local" and not self.search_entry.get_text().strip():
+            self.load_feed(reset=True)
+        else:
+            self._clear_grid()
+            for item in self.items:
+                self.flow.append(self._build_wall_card(item, cur_wall, self.req_gen))
+        return False
+
+
 class HyprthemeWindow(Adw.ApplicationWindow):
-    def __init__(self, app: Adw.Application) -> None:
-        super().__init__(application=app, title="Темы оформления Hyprland")
-        self.set_default_size(940, 660)
+    def __init__(self, app: Adw.Application, initial_tab: str = "themes") -> None:
+        super().__init__(application=app, title="Темы и обои Hyprland")
+        self.set_default_size(960, 690)
         self.active_id = read_active_id()
         self.overrides = read_overrides()
         self.current_cat = "all"
@@ -341,22 +1071,27 @@ class HyprthemeWindow(Adw.ApplicationWindow):
         root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.set_content(root_box)
 
-        # HeaderBar
+        # ViewStack (Themes + Wallpapers) & HeaderBar with ViewSwitcher
+        self.stack = Adw.ViewStack()
+        self.stack.set_vexpand(True)
+
         header = Adw.HeaderBar()
-        title_widget = Adw.WindowTitle(
-            title="Темы оформления Hyprland",
-            subtitle="Живое переключение стиля, рамок, OLED-защиты, бара и терминала",
-        )
-        header.set_title_widget(title_widget)
+        switcher = Adw.ViewSwitcher()
+        switcher.set_stack(self.stack)
+        switcher.set_policy(Adw.ViewSwitcherPolicy.WIDE)
+        header.set_title_widget(switcher)
 
         # "+ Новая тема" MenuButton with Popover
-        new_btn = Gtk.MenuButton(label="+ Тема")
-        new_btn.add_css_class("suggested-action")
-        new_btn.set_tooltip_text("Создать новую тему на базе выбранной")
-        new_btn.set_popover(self._build_new_theme_popover())
-        header.pack_end(new_btn)
+        self.new_btn = Gtk.MenuButton(label="+ Тема")
+        self.new_btn.add_css_class("suggested-action")
+        self.new_btn.set_tooltip_text("Создать новую тему на базе выбранной")
+        self.new_btn.set_popover(self._build_new_theme_popover())
+        header.pack_end(self.new_btn)
 
         root_box.append(header)
+
+        # --- Page 1: Themes ---
+        themes_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
         # Toolbar: Search + Category Filter Pills + OLED Protection Banner
         toolbar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -392,7 +1127,7 @@ class HyprthemeWindow(Adw.ApplicationWindow):
 
         # OLED Protection Bar (Global toggles)
         toolbar.append(self._build_oled_banner())
-        root_box.append(toolbar)
+        themes_page.append(toolbar)
 
         # Scrollable list of theme cards
         scrolled = Gtk.ScrolledWindow()
@@ -405,7 +1140,20 @@ class HyprthemeWindow(Adw.ApplicationWindow):
         self.list_box.set_margin_start(14)
         self.list_box.set_margin_end(14)
         scrolled.set_child(self.list_box)
-        root_box.append(scrolled)
+        themes_page.append(scrolled)
+
+        p_themes = self.stack.add_titled_with_icon(
+            themes_page, "themes", "Темы", "preferences-desktop-theme-symbolic"
+        )
+        p_themes.set_needs_attention(False)
+
+        # --- Page 2: Wallpapers ---
+        self.wallpapers_tab = WallpapersTab(self)
+        self.stack.add_titled_with_icon(
+            self.wallpapers_tab, "wallpapers", "Обои", "preferences-desktop-wallpaper-symbolic"
+        )
+        self.stack.connect("notify::visible-child-name", self._on_tab_switched)
+        root_box.append(self.stack)
 
         # Status footer
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -414,7 +1162,7 @@ class HyprthemeWindow(Adw.ApplicationWindow):
         footer.set_margin_start(16)
         footer.set_margin_end(16)
         self.status_label = Gtk.Label(
-            label="Настройки OLED и рамок сохраняются в ~/.local/state/hyprtheme/overrides.json  ·  Alt + Shift + T",
+            label="Настройки OLED, акцентов и обоев сохраняются в ~/.local/state/hyprtheme/overrides.json  ·  Alt + Shift + T",
             xalign=0.0,
         )
         self.status_label.add_css_class("dim-label")
@@ -425,6 +1173,17 @@ class HyprthemeWindow(Adw.ApplicationWindow):
         root_box.append(footer)
 
         self._populate_cards()
+
+        if initial_tab == "wallpapers":
+            self.stack.set_visible_child_name("wallpapers")
+            self.wallpapers_tab.ensure_loaded()
+
+    def _on_tab_switched(self, stack: Adw.ViewStack, _pspec) -> None:
+        name = stack.get_visible_child_name()
+        self.new_btn.set_visible(name == "themes")
+        if name == "wallpapers":
+            self.wallpapers_tab.refresh_theme_context()
+            self.wallpapers_tab.ensure_loaded()
 
     def _build_oled_banner(self) -> Gtk.Widget:
         banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
@@ -782,6 +1541,8 @@ class HyprthemeWindow(Adw.ApplicationWindow):
     def _reload_overrides_ui(self, status_msg: str) -> bool:
         self.overrides = read_overrides()
         self._populate_cards()
+        if hasattr(self, "wallpapers_tab"):
+            self.wallpapers_tab.refresh_theme_context()
         self.status_label.set_text(status_msg)
         return False
 
@@ -805,13 +1566,16 @@ class HyprthemeWindow(Adw.ApplicationWindow):
         self.active_id = theme_id
         self.overrides = read_overrides()
         self._populate_cards()
+        if hasattr(self, "wallpapers_tab"):
+            self.wallpapers_tab.refresh_theme_context()
         self.status_label.set_text(f"Активна тема: {theme_id} (применено ко всему окружению)")
         return False
 
 
 class HyprthemeApp(Adw.Application):
-    def __init__(self) -> None:
+    def __init__(self, initial_tab: str = "themes") -> None:
         super().__init__(application_id="com.vxxvvxxv.hyprtheme", flags=Gio.ApplicationFlags.FLAGS_NONE)
+        self.initial_tab = initial_tab
         Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.PREFER_DARK)
 
     def do_startup(self) -> None:
@@ -827,7 +1591,7 @@ class HyprthemeApp(Adw.Application):
     def do_activate(self) -> None:
         win = self.props.active_window
         if not win:
-            win = HyprthemeWindow(self)
+            win = HyprthemeWindow(self, initial_tab=self.initial_tab)
         win.present()
 
 
@@ -850,10 +1614,20 @@ def toggle_if_running() -> None:
 
 
 def main() -> None:
+    initial_tab = "themes"
+    argv = sys.argv[1:]
+    for i, arg in enumerate(argv):
+        if arg == "--tab" and i + 1 < len(argv) and argv[i + 1] in ("themes", "wallpapers"):
+            initial_tab = argv[i + 1]
+        elif arg.startswith("--tab="):
+            val = arg.split("=", 1)[1]
+            if val in ("themes", "wallpapers"):
+                initial_tab = val
+
     toggle_if_running()
     try:
-        app = HyprthemeApp()
-        app.run(sys.argv)
+        app = HyprthemeApp(initial_tab=initial_tab)
+        app.run([sys.argv[0]])
     finally:
         PID_FILE.unlink(missing_ok=True)
 
