@@ -19,7 +19,7 @@ fi
 action="${1:-get}"
 
 exec 9>"$LOCK_FILE"
-flock -x 9
+flock -w 5 -x 9 || exit 0
 
 get_current() {
   if $HAS_BACKLIGHT; then
@@ -55,10 +55,11 @@ set_brightness() {
     ddcutil "${DDC_OPTS[@]}" setvcp 10 "$val" >/dev/null 2>&1
   fi
   printf '%s\n' "$val" >"$STATE_FILE"
+  pkill -RTMIN+8 waybar 2>/dev/null || true
   if [[ "$notify" == "yes" ]]; then
     date +%s >"$MANUAL_FILE"
     if command -v swayosd-server >/dev/null 2>&1 && ! pgrep -x swayosd-server >/dev/null 2>&1; then
-      nohup swayosd-server >/dev/null 2>&1 &
+      nohup swayosd-server >/dev/null 2>&1 9>&- &
       sleep 0.15
     fi
     local prog

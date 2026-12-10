@@ -536,7 +536,7 @@ window#waybar {{
 #workspaces button.urgent {{ background: {c['urgent']}; color: {c['bg']}; }}
 #workspaces button:hover {{ background: {c['surface']}; color: {c['accent1']}; }}
 #window {{ color: {c['subtext']}; font-weight: 500; }}
-#custom-expand, #tray, #temperature, #network, #pulseaudio, #battery, #language, #custom-theme, #clock {{
+#custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
     padding: 4px 8px;
     margin: 0 1px;
     border-radius: 4px;
@@ -544,7 +544,7 @@ window#waybar {{
     transition: background-color 0.18s ease, color 0.18s ease;
 }}
 {common_states}
-#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
+#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
     background: {c['surface']};
     color: {c['accent1']};
 }}
@@ -584,7 +584,7 @@ window#waybar > box {{
 #workspaces button.urgent {{ background: {c['urgent']}; color: {c['bg']}; }}
 #workspaces button:hover {{ background: {c['surface']}; color: {c['text']}; }}
 #window {{ color: {c['subtext']}; font-weight: 500; }}
-#custom-expand, #tray, #temperature, #network, #pulseaudio, #battery, #language, #custom-theme, #clock {{
+#custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
     background: {c['surface']};
     padding: 2px 8px;
     margin: 0 2px;
@@ -593,7 +593,7 @@ window#waybar > box {{
     transition: background-color 0.2s ease, color 0.2s ease;
 }}
 {common_states}
-#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
+#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
     background: {c['border_inactive']};
     color: {c['accent1']};
 }}
@@ -626,7 +626,7 @@ window#waybar {{
 #workspaces button.urgent {{ background: {c['urgent']}; color: #000000; }}
 #workspaces button:hover {{ background: {c['surface']}; color: {c['text']}; }}
 #window {{ color: {c['subtext']}; }}
-#custom-expand, #tray, #temperature, #network, #pulseaudio, #battery, #language, #custom-theme, #clock {{
+#custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
     padding: 4px 9px;
     margin: 0;
     border-left: 1px solid {c['border_inactive']};
@@ -634,7 +634,7 @@ window#waybar {{
 }}
 {common_states}
 #clock {{ background: {c['surface']}; padding: 4px 11px; }}
-#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
+#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
     background: {c['accent1']};
     color: #000000;
 }}
@@ -677,13 +677,13 @@ window#waybar.empty .modules-center {{ background: transparent; border-color: tr
 #workspaces button.urgent {{ background: {c['urgent']}; color: {c['bg']}; }}
 #workspaces button:hover {{ background: {c['surface']}; color: {c['accent2']}; }}
 #window {{ color: {c['accent1']}; }}
-#custom-expand, #tray, #temperature, #network, #pulseaudio, #battery, #language, #custom-theme, #clock {{
+#custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
     padding: 2px 8px;
     margin: 0 1px;
     color: {c['text']};
 }}
 {common_states}
-#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
+#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
     background: {hex_to_rgba_css(c['accent1'], 0.18)};
     color: {c['accent2']};
 }}
@@ -751,7 +751,7 @@ window#waybar.empty .modules-center {{
 #workspaces button.urgent {{ background: {c['urgent']}; color: {c['bg']}; }}
 #workspaces button:hover {{ background: {surf_rgba}; color: {c['text']}; }}
 #window {{ color: {c['subtext']}; font-weight: 500; }}
-#custom-expand, #tray, #temperature, #network, #pulseaudio, #battery, #language, #custom-theme, #clock {{
+#custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
     padding: 2px 8px;
     margin: 0 1px;
     border-radius: {inner_rad}px;
@@ -759,7 +759,7 @@ window#waybar.empty .modules-center {{
     transition: background-color 0.2s ease, color 0.2s ease;
 }}
 {common_states}
-#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
+#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
     background: {surf_rgba};
     color: {c['accent1']};
 }}
@@ -778,7 +778,7 @@ window#waybar > box,
     border-right-color: transparent;
 }}
 #workspaces button,
-#custom-expand, #tray, #temperature, #network, #pulseaudio, #battery, #language, #custom-theme, #clock {{
+#custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
     border-left-color: transparent;
     border-right-color: transparent;
 }}
@@ -1149,7 +1149,7 @@ def ensure_wofi_style_link() -> None:
         pass
 
 
-def apply_theme(theme_id: str, mode_override: str | None = None, reload_apps: bool = True) -> None:
+def apply_theme(theme_id: str, mode_override: str | None = None, reload_apps: bool = True, sync_gtk: bool = True) -> None:
     parent = load_theme_by_id(theme_id)
     raw_theme, mode = resolve_effective_theme(parent, mode_override=mode_override)
     overrides = load_overrides()
@@ -1265,12 +1265,13 @@ def apply_theme(theme_id: str, mode_override: str | None = None, reload_apps: bo
                 subprocess.Popen(["swayosd-server"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     # 5) GTK / KDE Portal dark vs light sync
-    gtk_theme = "Breeze" if mode == "light" else "Breeze-Dark"
-    icon_theme = "breeze" if mode == "light" else "breeze-dark"
-    scheme_pref = "prefer-light" if mode == "light" else "prefer-dark"
-    if shutil.which("gsettings"):
+    if sync_gtk and shutil.which("gsettings"):
+        gtk_theme = "Breeze" if mode == "light" else "Breeze-Dark"
+        icon_theme = "breeze" if mode == "light" else "breeze-dark"
+        scheme_pref = "prefer-light" if mode == "light" else "prefer-dark"
         subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", gtk_theme], check=False, stderr=subprocess.DEVNULL)
         subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "icon-theme", icon_theme], check=False, stderr=subprocess.DEVNULL)
+        time.sleep(0.2)
         subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", scheme_pref], check=False, stderr=subprocess.DEVNULL)
 
     # 6) Notify all open Neovim instances over RPC sockets for instant Explorer/Treesitter/Lazygit update
@@ -1431,7 +1432,9 @@ def main() -> None:
         apply_theme(args.theme_id, reload_apps=not args.no_reload)
     elif cmd == "sync-mode":
         st = get_current_state()
-        apply_theme(st.get("id", DEFAULT_THEME_ID), mode_override=args.mode)
+        parent = load_theme_by_id(st.get("id", DEFAULT_THEME_ID))
+        if parent.get("adaptive"):
+            apply_theme(parent["id"], mode_override=args.mode, sync_gtk=False)
     elif cmd == "menu":
         cmd_menu()
     elif cmd == "gui":

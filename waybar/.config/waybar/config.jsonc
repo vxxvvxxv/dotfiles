@@ -10,6 +10,7 @@
     "group/expand",
     "network",
     "pulseaudio",
+    "custom/brightness",
     "battery",
     "hyprland/language",
     "custom/theme",
@@ -81,6 +82,16 @@
       ],
     },
     "on-click": "pavucontrol",
+  },
+
+  "custom/brightness": {
+    "exec": "~/.config/waybar/scripts/brightness.sh",
+    "return-type": "json",
+    "interval": 60,
+    "signal": 8,
+    "on-click": "~/.local/bin/auto-brightness --force",
+    "on-scroll-up": "~/.config/hypr/brightness.sh +10",
+    "on-scroll-down": "~/.config/hypr/brightness.sh -10",
   },
 
   "temperature": {
