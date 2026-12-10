@@ -1,0 +1,101 @@
+{
+  "id": "swiss-monochrome-light",
+  "hidden": true,
+  "is_light": true,
+  "order": 23,
+  "category": "minimal",
+  "category_label": "Минимализм & Уют",
+  "name": "Swiss Brutalist Paper (☀️ Дневной профиль)",
+  "subtitle": "Nothing OS / Teenage Engineering Light: галерейная бумага, 90° и сигнальный оранжевый",
+  "cursor_theme": "Bibata-Modern-Classic",
+  "cursor_size": 24,
+  "wallpaper_style": "brutalist",
+  "colors": {
+    "bg": "#f7f7f5",
+    "mantle": "#ffffff",
+    "surface": "#ecece8",
+    "text": "#111113",
+    "subtext": "#52525b",
+    "accent1": "#e64500",
+    "accent2": "#111113",
+    "border_active": "#ff4d00",
+    "border_inactive": "#d4d4d8",
+    "ok": "#15803d",
+    "warn": "#b45309",
+    "urgent": "#dc2626"
+  },
+  "waybar": {
+    "style": "brutalist",
+    "font": "JetBrainsMono Nerd Font",
+    "alpha": 1.0,
+    "border_alpha": 1.0,
+    "active_ws_style": "pill"
+  },
+  "hypr": {
+    "gaps_in": 2,
+    "gaps_out": 6,
+    "gaps_in_laptop": 2,
+    "gaps_out_laptop": 4,
+    "border_size": 1,
+    "resize_on_border": true,
+    "active_border_colors": ["rgba(ff4d00ff)"],
+    "active_border_angle": 0,
+    "inactive_border_rgba": "rgba(d4d4d8ff)",
+    "rounding": 0,
+    "rounding_power": 2.0,
+    "active_opacity": 1.0,
+    "inactive_opacity": 1.0,
+    "dim_inactive": false,
+    "dim_strength": 0.0,
+    "layer_blur": false,
+    "instant_wofi": true,
+    "blur": {
+      "enabled": false,
+      "size": 2,
+      "passes": 1,
+      "passes_laptop": 1,
+      "vibrancy": 0.0,
+      "noise": 0.0,
+      "contrast": 1.0,
+      "brightness": 1.0
+    },
+    "shadow": {
+      "enabled": false,
+      "range": 0,
+      "render_power": 1,
+      "color": "rgba(00000000)",
+      "color_inactive": "rgba(00000000)"
+    },
+    "curves": {
+      "shutter": [0.08, 0.96, 0.18, 1.0],
+      "mechCut": [0.20, 0.0, 0.0, 1.0],
+      "linear": [0.0, 0.0, 1.0, 1.0]
+    },
+    "animations": {
+      "global": { "speed": 1.4, "bezier": "shutter" },
+      "border": { "speed": 1.0, "bezier": "linear" },
+      "borderangle": { "enabled": false, "speed_desktop": 90, "speed_laptop": 25 },
+      "windows": { "speed": 1.4, "bezier": "shutter", "style": "slide" },
+      "windowsIn": { "speed": 1.3, "bezier": "shutter", "style": "popin 95%" },
+      "windowsOut": { "speed": 1.1, "bezier": "mechCut", "style": "popin 96%" },
+      "fade": { "speed": 1.2, "bezier": "linear" },
+      "layersIn": { "speed": 1.2, "bezier": "shutter", "style": "fade" },
+      "layersOut": { "speed": 1.0, "bezier": "linear", "style": "fade" },
+      "workspaces": { "speed": 1.5, "bezier": "shutter", "style": "slide" }
+    }
+  },
+  "terminal": {
+    "alpha": 1.0,
+    "cursor": "#e64500",
+    "selection_bg": "#e4e4e7",
+    "ansi": [
+      "#111113", "#e64500", "#3f3f46", "#b45309", "#27272a", "#52525b", "#18181b", "#71717a",
+      "#52525b", "#ff4d00", "#27272a", "#d97706", "#18181b", "#3f3f46", "#09090b", "#111113"
+    ]
+  },
+  "nvim": {
+    "colorscheme": "oxocarbon",
+    "transparent": false,
+    "bg_override": "#f7f7f5"
+  }
+}

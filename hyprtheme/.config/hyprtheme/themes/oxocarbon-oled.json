@@ -3,8 +3,12 @@
   "order": 32,
   "category": "neon",
   "category_label": "Неон, OLED & Sci-Fi",
-  "name": "Oxocarbon Pure OLED",
-  "subtitle": "IBM Carbon: ультра-чёрный #0c0c0f для 3K OLED и плазменный неон",
+  "name": "Oxocarbon (OLED 🌙 / Carbon Light ☀️)",
+  "subtitle": "IBM Carbon: ультра-чёрный #0c0c0f ночью и светлый Carbon Gray 10 днём",
+  "adaptive": {
+    "dark": "oxocarbon-oled",
+    "light": "oxocarbon-light"
+  },
   "cursor_theme": "Bibata-Modern-Ice",
   "cursor_size": 24,
   "wallpaper_style": "aura",
@@ -72,7 +76,7 @@
     "animations": {
       "global": { "speed": 7.0, "bezier": "cinemaExpo" },
       "border": { "speed": 5.0, "bezier": "cinemaExpo" },
-      "borderangle": { "enabled": true, "speed_desktop": 120, "speed_laptop": 22 },
+      "borderangle": { "enabled": true, "speed_desktop": 95, "speed_laptop": 22 },
       "windows": { "speed": 4.2, "bezier": "cinemaExpo", "style": "slide" },
       "windowsIn": { "speed": 3.8, "bezier": "cinemaExpo", "style": "popin 90%" },
       "windowsOut": { "speed": 2.6, "bezier": "cinemaQuint", "style": "popin 92%" },

@@ -218,7 +218,7 @@ hl.config({
 		dim_strength = td.dim_strength or 0.05,
 
 		shadow = {
-			enabled = (ts.enabled ~= nil and ts.enabled) or true,
+			enabled = ts.enabled ~= false,
 			range = ts.range or 4,
 			render_power = ts.render_power or 3,
 			color = ts.color or ("rgba(" .. mocha.crustAlpha .. "ee)"),
@@ -226,7 +226,7 @@ hl.config({
 		},
 
 		blur = {
-			enabled = (tb.enabled ~= nil and tb.enabled) or true,
+			enabled = tb.enabled ~= false,
 			size = tb.size or 3,
 			passes = (is_laptop and tb.passes_laptop) or tb.passes or 1,
 			vibrancy = tb.vibrancy or 0.1696,
@@ -254,7 +254,7 @@ if theme and theme.curves and theme.animations then
 		hl.animation({
 			leaf = "borderangle",
 			enabled = true,
-			speed = is_laptop and a.borderangle.speed_laptop or a.borderangle.speed_desktop,
+			speed = math.min(100, is_laptop and a.borderangle.speed_laptop or a.borderangle.speed_desktop),
 			bezier = is_laptop and a.border.bezier or "linear",
 			style = is_laptop and "once" or "loop",
 		})

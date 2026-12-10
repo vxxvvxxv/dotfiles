@@ -1,0 +1,101 @@
+{
+  "id": "oxocarbon-light",
+  "hidden": true,
+  "is_light": true,
+  "order": 32,
+  "category": "neon",
+  "category_label": "Неон, OLED & Sci-Fi",
+  "name": "Oxocarbon Light (☀️ Дневной профиль)",
+  "subtitle": "IBM Carbon Gray 10: чистая светлая лаборатория, бирюза и маджента",
+  "cursor_theme": "Bibata-Modern-Classic",
+  "cursor_size": 24,
+  "wallpaper_style": "aura",
+  "colors": {
+    "bg": "#f2f4f8",
+    "mantle": "#e5e9f0",
+    "surface": "#dde1e6",
+    "text": "#161616",
+    "subtext": "#525252",
+    "accent1": "#007d79",
+    "accent2": "#ee5396",
+    "border_active": "#673ab7",
+    "border_inactive": "#c1c7cd",
+    "ok": "#24a148",
+    "warn": "#ff6f00",
+    "urgent": "#da1e28"
+  },
+  "waybar": {
+    "style": "islands",
+    "font": "JetBrainsMono Nerd Font",
+    "alpha": 0.94,
+    "border_alpha": 0.35,
+    "active_ws_style": "laser"
+  },
+  "hypr": {
+    "gaps_in": 4,
+    "gaps_out": 12,
+    "gaps_in_laptop": 4,
+    "gaps_out_laptop": 12,
+    "border_size": 2,
+    "resize_on_border": false,
+    "active_border_colors": ["rgba(08bdbaee)", "rgba(673ab7ee)", "rgba(ee5396ee)"],
+    "active_border_angle": 35,
+    "inactive_border_rgba": "rgba(c1c7cde6)",
+    "rounding": 8,
+    "rounding_power": 4.0,
+    "active_opacity": 1.0,
+    "inactive_opacity": 1.0,
+    "dim_inactive": true,
+    "dim_strength": 0.05,
+    "layer_blur": true,
+    "instant_wofi": false,
+    "blur": {
+      "enabled": true,
+      "size": 5,
+      "passes": 2,
+      "passes_laptop": 2,
+      "vibrancy": 0.14,
+      "noise": 0.0,
+      "contrast": 0.98,
+      "brightness": 1.02
+    },
+    "shadow": {
+      "enabled": true,
+      "range": 14,
+      "render_power": 4,
+      "color": "rgba(673ab730)",
+      "color_inactive": "rgba(00000000)"
+    },
+    "curves": {
+      "cinemaExpo": [0.16, 1.00, 0.30, 1.00],
+      "cinemaQuint": [0.22, 1.00, 0.36, 1.00],
+      "linear": [0.00, 0.00, 1.00, 1.00]
+    },
+    "animations": {
+      "global": { "speed": 7.0, "bezier": "cinemaExpo" },
+      "border": { "speed": 5.0, "bezier": "cinemaExpo" },
+      "borderangle": { "enabled": true, "speed_desktop": 95, "speed_laptop": 22 },
+      "windows": { "speed": 4.2, "bezier": "cinemaExpo", "style": "slide" },
+      "windowsIn": { "speed": 3.8, "bezier": "cinemaExpo", "style": "popin 90%" },
+      "windowsOut": { "speed": 2.6, "bezier": "cinemaQuint", "style": "popin 92%" },
+      "fade": { "speed": 3.0, "bezier": "cinemaQuint" },
+      "layersIn": { "speed": 3.4, "bezier": "cinemaExpo", "style": "fade" },
+      "layersOut": { "speed": 2.0, "bezier": "cinemaQuint", "style": "fade" },
+      "workspaces": { "speed": 4.5, "bezier": "cinemaExpo", "style": "slide" }
+    }
+  },
+  "terminal": {
+    "alpha": 1.0,
+    "cursor": "#ee5396",
+    "selection_bg": "#dde1e6",
+    "ansi": [
+      "#161616", "#ee5396", "#24a148", "#ff6f00", "#0f62fe", "#673ab7", "#007d79", "#525252",
+      "#6f6f6f", "#da1e28", "#42be65", "#b28600", "#4589ff", "#8a3ffc", "#08bdba", "#262626"
+    ]
+  },
+  "nvim": {
+    "colorscheme": "oxocarbon",
+    "transparent": false,
+    "bg_override": "#f2f4f8"
+  }
+}

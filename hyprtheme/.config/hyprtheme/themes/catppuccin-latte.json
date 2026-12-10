@@ -1,0 +1,102 @@
+{
+  "id": "catppuccin-latte",
+  "hidden": true,
+  "is_light": true,
+  "order": 2,
+  "category": "classic",
+  "category_label": "Классика",
+  "name": "Catppuccin Latte (☀️ Дневной профиль)",
+  "subtitle": "Официальная светлая пастельная палитра Catppuccin Latte (Mauve & Blue)",
+  "cursor_theme": "catppuccin-latte-dark-cursors",
+  "cursor_size": 24,
+  "wallpaper_style": "aura",
+  "colors": {
+    "bg": "#eff1f5",
+    "mantle": "#e6e9ef",
+    "surface": "#ccd0da",
+    "text": "#4c4f69",
+    "subtext": "#6c6f85",
+    "accent1": "#8839ef",
+    "accent2": "#1e66f5",
+    "border_active": "#8839ef",
+    "border_inactive": "#9ca0b0",
+    "ok": "#40a02b",
+    "warn": "#df8e1d",
+    "urgent": "#d20f39"
+  },
+  "waybar": {
+    "style": "islands",
+    "font": "JetBrainsMono Nerd Font",
+    "alpha": 0.90,
+    "border_alpha": 0.30,
+    "active_ws_style": "pill"
+  },
+  "hypr": {
+    "gaps_in": 5,
+    "gaps_out": 20,
+    "gaps_in_laptop": 5,
+    "gaps_out_laptop": 20,
+    "border_size": 2,
+    "resize_on_border": false,
+    "active_border_colors": ["rgba(8839efee)", "rgba(1e66f5ee)"],
+    "active_border_angle": 45,
+    "inactive_border_rgba": "rgba(9ca0b099)",
+    "rounding": 10,
+    "rounding_power": 2.0,
+    "active_opacity": 1.0,
+    "inactive_opacity": 1.0,
+    "dim_inactive": false,
+    "dim_strength": 0.04,
+    "layer_blur": true,
+    "instant_wofi": false,
+    "blur": {
+      "enabled": true,
+      "size": 5,
+      "passes": 2,
+      "passes_laptop": 2,
+      "vibrancy": 0.14,
+      "noise": 0.0,
+      "contrast": 0.98,
+      "brightness": 1.02
+    },
+    "shadow": {
+      "enabled": true,
+      "range": 10,
+      "render_power": 3,
+      "color": "rgba(4c4f6928)",
+      "color_inactive": "rgba(4c4f6914)"
+    },
+    "curves": {
+      "easeOutQuint": [0.23, 1.0, 0.32, 1.0],
+      "almostLinear": [0.5, 0.5, 0.75, 1.0],
+      "quick": [0.15, 0.0, 0.1, 1.0],
+      "linear": [0.0, 0.0, 1.0, 1.0]
+    },
+    "animations": {
+      "global": { "speed": 8.0, "bezier": "easeOutQuint" },
+      "border": { "speed": 5.39, "bezier": "easeOutQuint" },
+      "borderangle": { "enabled": false, "speed_desktop": 90, "speed_laptop": 25 },
+      "windows": { "speed": 4.79, "bezier": "easeOutQuint", "style": "slide" },
+      "windowsIn": { "speed": 4.1, "bezier": "easeOutQuint", "style": "popin 87%" },
+      "windowsOut": { "speed": 1.49, "bezier": "linear", "style": "popin 87%" },
+      "fade": { "speed": 3.03, "bezier": "quick" },
+      "layersIn": { "speed": 4.0, "bezier": "easeOutQuint", "style": "fade" },
+      "layersOut": { "speed": 1.5, "bezier": "linear", "style": "fade" },
+      "workspaces": { "speed": 2.4, "bezier": "easeOutQuint", "style": "slidefade 15%" }
+    }
+  },
+  "terminal": {
+    "alpha": 0.94,
+    "cursor": "#dc8a78",
+    "selection_bg": "#bcc0cc",
+    "ansi": [
+      "#5c5f77", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299", "#9ca0b0",
+      "#6c6f85", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299", "#8c8fa1"
+    ]
+  },
+  "nvim": {
+    "colorscheme": "catppuccin-latte",
+    "transparent": false,
+    "bg_override": ""
+  }
+}

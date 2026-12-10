@@ -1,0 +1,102 @@
+{
+  "id": "cyberpunk-hud-light",
+  "hidden": true,
+  "is_light": true,
+  "order": 33,
+  "category": "neon",
+  "category_label": "Неон, OLED & Sci-Fi",
+  "name": "Cyberpunk Day HUD (☀️ Дневной профиль)",
+  "subtitle": "Скошенные фаски 45° (rounding_power=1.0), светлый тактический Cyberdream Light",
+  "cursor_theme": "Bibata-Modern-Classic",
+  "cursor_size": 24,
+  "wallpaper_style": "hud",
+  "colors": {
+    "bg": "#f4f6f9",
+    "mantle": "#eaeaea",
+    "surface": "#dfe3ea",
+    "text": "#16181a",
+    "subtext": "#565b66",
+    "accent1": "#008c99",
+    "accent2": "#d17c00",
+    "border_active": "#008c99",
+    "border_inactive": "#acacac",
+    "ok": "#008b0c",
+    "warn": "#997b00",
+    "urgent": "#d11500"
+  },
+  "waybar": {
+    "style": "hud",
+    "font": "SpaceMono Nerd Font",
+    "alpha": 0.92,
+    "border_alpha": 0.45,
+    "active_ws_style": "laser"
+  },
+  "hypr": {
+    "gaps_in": 5,
+    "gaps_out": 14,
+    "gaps_in_laptop": 5,
+    "gaps_out_laptop": 14,
+    "border_size": 2,
+    "resize_on_border": false,
+    "active_border_colors": ["rgba(008c99ee)", "rgba(008c99ee)", "rgba(d17c00ee)"],
+    "active_border_angle": 45,
+    "inactive_border_rgba": "rgba(008c9933)",
+    "rounding": 10,
+    "rounding_power": 1.0,
+    "active_opacity": 0.99,
+    "inactive_opacity": 0.95,
+    "dim_inactive": true,
+    "dim_strength": 0.05,
+    "layer_blur": true,
+    "instant_wofi": false,
+    "blur": {
+      "enabled": true,
+      "size": 4,
+      "passes": 2,
+      "passes_laptop": 2,
+      "vibrancy": 0.16,
+      "noise": 0.015,
+      "contrast": 0.98,
+      "brightness": 1.03
+    },
+    "shadow": {
+      "enabled": true,
+      "range": 14,
+      "render_power": 3,
+      "color": "rgba(008c9930)",
+      "color_inactive": "rgba(16181a14)"
+    },
+    "curves": {
+      "hudSnap": [0.05, 0.95, 0.05, 1.0],
+      "hudGlitchIn": [0.10, 1.00, 0.15, 1.03],
+      "hudCutOut": [0.40, 0.00, 1.00, 1.00],
+      "linear": [0.0, 0.0, 1.0, 1.0]
+    },
+    "animations": {
+      "global": { "speed": 5.0, "bezier": "hudSnap" },
+      "border": { "speed": 2.5, "bezier": "hudSnap" },
+      "borderangle": { "enabled": true, "speed_desktop": 45, "speed_laptop": 18 },
+      "windows": { "speed": 3.2, "bezier": "hudGlitchIn", "style": "slide" },
+      "windowsIn": { "speed": 2.8, "bezier": "hudGlitchIn", "style": "popin 88%" },
+      "windowsOut": { "speed": 1.8, "bezier": "hudCutOut", "style": "popin 92%" },
+      "fade": { "speed": 2.2, "bezier": "hudSnap" },
+      "layersIn": { "speed": 2.5, "bezier": "hudSnap", "style": "slide" },
+      "layersOut": { "speed": 1.6, "bezier": "hudCutOut", "style": "fade" },
+      "workspaces": { "speed": 3.1, "bezier": "hudSnap", "style": "slidevert" }
+    }
+  },
+  "terminal": {
+    "alpha": 0.94,
+    "cursor": "#008c99",
+    "selection_bg": "#cfd6e0",
+    "ansi": [
+      "#16181a", "#d11500", "#008b0c", "#997b00", "#0057d1", "#d100bf", "#008c99", "#7b8496",
+      "#565b66", "#f40064", "#00a30e", "#d17c00", "#1a6eff", "#a018ff", "#00a6b5", "#16181a"
+    ]
+  },
+  "nvim": {
+    "colorscheme": "cyberdream",
+    "transparent": true,
+    "bg_override": ""
+  }
+}

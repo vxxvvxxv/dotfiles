@@ -3,8 +3,12 @@
   "order": 31,
   "category": "neon",
   "category_label": "Неон, OLED & Sci-Fi",
-  "name": "Tokyo Night Neon Glow",
-  "subtitle": "Аура ночного Токио: цветное свечение активного окна и overshoot-пружина",
+  "name": "Tokyo Night (Night 🌙 / Day ☀️)",
+  "subtitle": "Аура ночного Токио и светлый Tokyo Night Day с overshoot-пружиной",
+  "adaptive": {
+    "dark": "tokyo-night",
+    "light": "tokyo-night-day"
+  },
   "cursor_theme": "Bibata-Modern-Ice",
   "cursor_size": 24,
   "wallpaper_style": "aura",

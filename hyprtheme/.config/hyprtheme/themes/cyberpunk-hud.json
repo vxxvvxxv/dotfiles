@@ -3,8 +3,12 @@
   "order": 33,
   "category": "neon",
   "category_label": "Неон, OLED & Sci-Fi",
-  "name": "Cyberpunk Tactical HUD",
-  "subtitle": "Скошенные фаски окон 45° (rounding_power=1.0), Kiroshi циан и жёлтый",
+  "name": "Cyberpunk Tactical HUD (Night 🌙 / Day ☀️)",
+  "subtitle": "Скошенные фаски 45° (rounding_power=1.0), Kiroshi HUD ночью и Cyberdream Light днём",
+  "adaptive": {
+    "dark": "cyberpunk-hud",
+    "light": "cyberpunk-hud-light"
+  },
   "cursor_theme": "Bibata-Modern-Amber",
   "cursor_size": 24,
   "wallpaper_style": "hud",

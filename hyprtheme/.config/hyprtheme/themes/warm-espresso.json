@@ -3,8 +3,12 @@
   "order": 22,
   "category": "minimal",
   "category_label": "Минимализм & Уют",
-  "name": "Warm Espresso / Everforest",
-  "subtitle": "Тёплый лесной и кофейный матовый уют без синего спектра",
+  "name": "Warm Espresso / Everforest (Dark 🌙 / Light ☀️)",
+  "subtitle": "Тёплый лесной уют Everforest без синего спектра (тёмная и светлая)",
+  "adaptive": {
+    "dark": "warm-espresso",
+    "light": "warm-espresso-light"
+  },
   "cursor_theme": "Bibata-Modern-Amber",
   "cursor_size": 24,
   "wallpaper_style": "forest",

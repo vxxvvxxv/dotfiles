@@ -215,11 +215,20 @@ local function apply_hyprtheme_overrides(spec)
     pcall(vim.api.nvim_set_hl, 0, "MatchParen", { fg = c.accent1, bg = c.surface, bold = true })
   end
 
-  -- Swiss Brutalist Monochrome (Nothing OS / Teenage Engineering): crisp zinc + #ff4d00 code highlights
+  -- Swiss Brutalist Monochrome (Nothing OS / Teenage Engineering): crisp zinc + orange code highlights
   if spec.monochrome and c then
-    set_hl_all({ "Directory", "SnacksPickerDirectory" }, { fg = "#e4e4e7", bold = true })
-    set_hl_all({ "SnacksPickerDir", "SnacksPickerPathHidden", "SnacksPickerTotals", "NonText" }, { fg = "#71717a" })
-    set_hl_all({ "SnacksPickerFile" }, { fg = "#d4d4d8" })
+    local is_light_mono = spec.background == "light"
+    local ink_strong = is_light_mono and "#111113" or "#fafafa"
+    local ink_main = is_light_mono and "#18181b" or "#e4e4e7"
+    local ink_mid = is_light_mono and "#27272a" or "#d4d4d8"
+    local ink_str = is_light_mono and "#52525b" or "#a1a1aa"
+    local ink_muted = is_light_mono and "#71717a" or "#71717a"
+    local ink_comment = is_light_mono and "#a1a1aa" or "#52525b"
+    local orange_const = is_light_mono and "#c23b00" or "#ff6a2b"
+
+    set_hl_all({ "Directory", "SnacksPickerDirectory" }, { fg = ink_main, bold = true })
+    set_hl_all({ "SnacksPickerDir", "SnacksPickerPathHidden", "SnacksPickerTotals", "NonText" }, { fg = ink_muted })
+    set_hl_all({ "SnacksPickerFile" }, { fg = ink_mid })
     set_hl_all({
       "SnacksDashboardHeader",
       "SnacksDashboardIcon",
@@ -258,7 +267,7 @@ local function apply_hyprtheme_overrides(spec)
       "@function.method",
       "@function.method.call",
       "@constructor",
-    }, { fg = "#fafafa", bold = true })
+    }, { fg = ink_strong, bold = true })
 
     set_hl_all({
       "Type",
@@ -268,7 +277,7 @@ local function apply_hyprtheme_overrides(spec)
       "@type.builtin",
       "@type.definition",
       "@module",
-    }, { fg = "#d4d4d8" })
+    }, { fg = ink_mid })
 
     set_hl_all({
       "Identifier",
@@ -277,9 +286,9 @@ local function apply_hyprtheme_overrides(spec)
       "@variable.parameter",
       "@variable.member",
       "@property",
-    }, { fg = "#e4e4e7" })
+    }, { fg = ink_main })
 
-    set_hl_all({ "String", "Character", "@string" }, { fg = "#a1a1aa" })
+    set_hl_all({ "String", "Character", "@string" }, { fg = ink_str })
     set_hl_all({
       "Constant",
       "Number",
@@ -290,11 +299,11 @@ local function apply_hyprtheme_overrides(spec)
       "@number",
       "@boolean",
       "@string.escape",
-    }, { fg = "#ff6a2b" })
+    }, { fg = orange_const })
 
-    set_hl_all({ "Comment", "@comment" }, { fg = "#52525b", italic = true })
-    set_hl_all({ "LineNr" }, { fg = "#52525b" })
-    set_hl_all({ "Delimiter", "@punctuation.bracket", "@punctuation.delimiter" }, { fg = "#71717a" })
+    set_hl_all({ "Comment", "@comment" }, { fg = ink_comment, italic = true })
+    set_hl_all({ "LineNr" }, { fg = ink_comment })
+    set_hl_all({ "Delimiter", "@punctuation.bracket", "@punctuation.delimiter" }, { fg = ink_muted })
 
     -- Re-assert OLED-safe scope line after Special is set to accent1 (SnacksIndentScope links to Special by default)
     if is_oled_dark then
@@ -481,7 +490,7 @@ return {
   },
   { "datsfilipe/vesper.nvim", lazy = true },
   { "nyoom-engineering/oxocarbon.nvim", lazy = true, build = false },
-  { "scottmckendry/cyberdream.nvim", lazy = true },
+  { "scottmckendry/cyberdream.nvim", lazy = true, opts = { variant = "auto" } },
   {
     "nvim-lualine/lualine.nvim",
     optional = true,

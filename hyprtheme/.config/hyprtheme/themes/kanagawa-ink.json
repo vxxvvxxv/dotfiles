@@ -3,8 +3,12 @@
   "order": 21,
   "category": "minimal",
   "category_label": "Минимализм & Уют",
-  "name": "Kanagawa Ink",
-  "subtitle": "Японская тушь суми-э, бумага васи, золото и плоский бар с кандзи",
+  "name": "Kanagawa (Ink 🌙 / Lotus ☀️)",
+  "subtitle": "Японская тушь суми-э ночью и бумага васи Lotus днём, плоский бар с кандзи",
+  "adaptive": {
+    "dark": "kanagawa-ink",
+    "light": "kanagawa-lotus"
+  },
   "cursor_theme": "catppuccin-mocha-dark-cursors",
   "cursor_size": 24,
   "wallpaper_style": "waves",

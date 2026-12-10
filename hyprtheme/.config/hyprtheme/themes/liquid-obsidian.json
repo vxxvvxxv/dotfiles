@@ -3,8 +3,12 @@
   "order": 11,
   "category": "glass",
   "category_label": "Стекло & macOS",
-  "name": "Liquid Obsidian Glass",
-  "subtitle": "macOS Tahoe / Sequoia: жидкое стекло, squircle и 1px блик",
+  "name": "Liquid Glass (Obsidian 🌙 / Frost ☀️)",
+  "subtitle": "macOS Tahoe / Sequoia: жидкое стекло, squircle и 1px блик (ночь / день)",
+  "adaptive": {
+    "dark": "liquid-obsidian",
+    "light": "liquid-obsidian-light"
+  },
   "cursor_theme": "Bibata-Modern-Ice",
   "cursor_size": 24,
   "wallpaper_style": "aura",

@@ -3,8 +3,12 @@
   "order": 12,
   "category": "glass",
   "category_label": "Стекло & macOS",
-  "name": "Nordic Frost",
-  "subtitle": "Скандинавское морозное стекло Polar Night + Frost Ice",
+  "name": "Nordic Frost (Polar Night 🌙 / Snow Storm ☀️)",
+  "subtitle": "Скандинавское морозное стекло: Polar Night ночью и Snow Storm днём",
+  "adaptive": {
+    "dark": "nordic-frost",
+    "light": "nordic-frost-light"
+  },
   "cursor_theme": "Bibata-Modern-Ice",
   "cursor_size": 24,
   "wallpaper_style": "waves",

@@ -45,6 +45,7 @@ def load_overrides() -> dict:
         "global": {
             "smart_single_border": False,
             "oled_bar_safe": False,
+            "disable_shadow": False,
         },
         "themes": {},
     }
@@ -71,6 +72,9 @@ def apply_user_overrides(theme: dict, parent_id: str, overrides: dict | None = N
     g = ov.get("global", {})
     t["_smart_single_border"] = bool(g.get("smart_single_border", False))
     t["_oled_bar_safe"] = bool(g.get("oled_bar_safe", False))
+    if bool(g.get("disable_shadow", False)):
+        t["hypr"]["shadow"]["enabled"] = False
+        t["hypr"]["shadow"]["range"] = 0
 
     themes_ov = ov.get("themes", {})
     tov = themes_ov.get(parent_id) or themes_ov.get(t["id"]) or {}
@@ -610,7 +614,7 @@ window#waybar > box {{
     box-shadow: none;
 }}
 window#waybar {{
-    background: #000000;
+    background: {c['mantle']};
     color: {c['text']};
     border-bottom: 1px solid {c['border_inactive']};
 }}
@@ -622,8 +626,8 @@ window#waybar {{
     border-right: 1px solid {c['surface']};
     font-weight: 800;
 }}
-#workspaces button.active {{ background: {c['accent1']}; color: #000000; }}
-#workspaces button.urgent {{ background: {c['urgent']}; color: #000000; }}
+#workspaces button.active {{ background: {c['accent1']}; color: {c['mantle']}; }}
+#workspaces button.urgent {{ background: {c['urgent']}; color: {c['mantle']}; }}
 #workspaces button:hover {{ background: {c['surface']}; color: {c['text']}; }}
 #window {{ color: {c['subtext']}; }}
 #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
@@ -636,7 +640,7 @@ window#waybar {{
 #clock {{ background: {c['surface']}; padding: 4px 11px; }}
 #custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
     background: {c['accent1']};
-    color: #000000;
+    color: {c['mantle']};
 }}
 """
     elif style_kind == "hud":
@@ -1092,7 +1096,7 @@ def generate_nvim_lua(theme: dict, mode: str) -> str:
     border_style = "single" if sharp else "rounded"
     border_mode = "none" if int(h.get("border_size", 1)) == 0 else "color"
     oled_safe = "true" if theme.get("_oled_bar_safe", False) else "false"
-    monochrome = "true" if theme["id"] == "swiss-monochrome" else "false"
+    monochrome = "true" if theme["id"].startswith("swiss-monochrome") else "false"
     return f"""-- Auto-generated LazyVim theme state ({theme['name']})
 return {{
   id = "{theme['id']}",
@@ -1265,14 +1269,20 @@ def apply_theme(theme_id: str, mode_override: str | None = None, reload_apps: bo
                 subprocess.Popen(["swayosd-server"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     # 5) GTK / KDE Portal dark vs light sync
-    if sync_gtk and shutil.which("gsettings"):
+    if sync_gtk:
         gtk_theme = "Breeze" if mode == "light" else "Breeze-Dark"
         icon_theme = "breeze" if mode == "light" else "breeze-dark"
+        kde_scheme = "BreezeLight" if mode == "light" else "BreezeDark"
         scheme_pref = "prefer-light" if mode == "light" else "prefer-dark"
-        subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", gtk_theme], check=False, stderr=subprocess.DEVNULL)
-        subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "icon-theme", icon_theme], check=False, stderr=subprocess.DEVNULL)
-        time.sleep(0.2)
-        subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", scheme_pref], check=False, stderr=subprocess.DEVNULL)
+        if shutil.which("plasma-apply-colorscheme"):
+            subprocess.run(["plasma-apply-colorscheme", kde_scheme], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if shutil.which("kwriteconfig6"):
+            subprocess.run(["kwriteconfig6", "--file", "kdeglobals", "--group", "Icons", "--key", "Theme", icon_theme], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if shutil.which("gsettings"):
+            subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", gtk_theme], check=False, stderr=subprocess.DEVNULL)
+            subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "icon-theme", icon_theme], check=False, stderr=subprocess.DEVNULL)
+            time.sleep(0.2)
+            subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", scheme_pref], check=False, stderr=subprocess.DEVNULL)
 
     # 6) Notify all open Neovim instances over RPC sockets for instant Explorer/Treesitter/Lazygit update
     if shutil.which("nvim"):
@@ -1373,6 +1383,7 @@ def main() -> None:
 
     p_set = sub.add_parser("set", help="Применить тему по ID")
     p_set.add_argument("theme_id")
+    p_set.add_argument("--mode", choices=["dark", "light"], default=None, help="Принудительно выбрать тёмный или светлый вариант")
     p_set.add_argument("--no-reload", action="store_true")
 
     p_sync = sub.add_parser("sync-mode", help="Синхронизировать режим light/dark (для darkman / switch-theme)")
@@ -1392,10 +1403,15 @@ def main() -> None:
     p_border.add_argument("value", help="default | none | 0px | #RRGGBB")
     p_border.add_argument("--no-reload", action="store_true")
 
-    p_oled = sub.add_parser("oled", help="Настроить глобальную OLED-защиту")
+    p_oled = sub.add_parser("oled", help="Настроить глобальную OLED-защиту и эффекты окон")
     p_oled.add_argument("--smart-border", choices=["on", "off"], help="Скрывать рамку при 1 окне на столе")
     p_oled.add_argument("--bar-safe", choices=["on", "off"], help="Убирать статичные 1px линии и яркую заливку в Waybar")
+    p_oled.add_argument("--no-glow", choices=["on", "off"], help="Отключить сияние и тени вокруг окон (shadow)")
     p_oled.add_argument("--no-reload", action="store_true")
+
+    p_glow = sub.add_parser("glow", help="Включить или отключить сияние/тени вокруг окон (on | off)")
+    p_glow.add_argument("state", choices=["on", "off"])
+    p_glow.add_argument("--no-reload", action="store_true")
 
     args = parser.parse_args()
     cmd = args.cmd or "gui"
@@ -1429,7 +1445,7 @@ def main() -> None:
             subprocess.run(["hyprctl", "setcursor", cur_theme, cur_size], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             subprocess.run(["hyprctl", "hyprpaper", "wallpaper", f",{wall}"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     elif cmd == "set":
-        apply_theme(args.theme_id, reload_apps=not args.no_reload)
+        apply_theme(args.theme_id, mode_override=args.mode, reload_apps=not args.no_reload)
     elif cmd == "sync-mode":
         st = get_current_state()
         parent = load_theme_by_id(st.get("id", DEFAULT_THEME_ID))
@@ -1473,6 +1489,15 @@ def main() -> None:
             ov["global"]["smart_single_border"] = args.smart_border == "on"
         if args.bar_safe in ("on", "off"):
             ov["global"]["oled_bar_safe"] = args.bar_safe == "on"
+        if args.no_glow in ("on", "off"):
+            ov["global"]["disable_shadow"] = args.no_glow == "on"
+        save_overrides(ov)
+        cur_id = get_current_state().get("id", DEFAULT_THEME_ID)
+        apply_theme(cur_id, reload_apps=not args.no_reload)
+    elif cmd == "glow":
+        ov = load_overrides()
+        ov.setdefault("global", {})
+        ov["global"]["disable_shadow"] = args.state == "off"
         save_overrides(ov)
         cur_id = get_current_state().get("id", DEFAULT_THEME_ID)
         apply_theme(cur_id, reload_apps=not args.no_reload)

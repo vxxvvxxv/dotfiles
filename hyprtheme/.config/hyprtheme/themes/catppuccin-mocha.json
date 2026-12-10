@@ -3,8 +3,12 @@
   "order": 1,
   "category": "classic",
   "category_label": "Классика",
-  "name": "Catppuccin Mocha",
-  "subtitle": "Исходная пастельная тема (Mauve & Blue, 3 острова)",
+  "name": "Catppuccin (Mocha 🌙 / Latte ☀️)",
+  "subtitle": "Исходная пастельная пара: Mocha ночью и Latte днём (Mauve & Blue, 3 острова)",
+  "adaptive": {
+    "dark": "catppuccin-mocha",
+    "light": "catppuccin-latte"
+  },
   "cursor_theme": "catppuccin-mocha-dark-cursors",
   "cursor_size": 24,
   "wallpaper": "~/.config/backgrounds/car-with-full-moon-background.jpg",

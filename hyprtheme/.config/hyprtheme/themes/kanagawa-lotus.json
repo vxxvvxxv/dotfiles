@@ -1,0 +1,101 @@
+{
+  "id": "kanagawa-lotus",
+  "hidden": true,
+  "is_light": true,
+  "order": 21,
+  "category": "minimal",
+  "category_label": "Минимализм & Уют",
+  "name": "Kanagawa Lotus (☀️ Дневной профиль)",
+  "subtitle": "Официальная светлая бумага васи Kanagawa Lotus, охра и плоский бар с кандзи",
+  "cursor_theme": "Bibata-Modern-Classic",
+  "cursor_size": 24,
+  "wallpaper_style": "waves",
+  "colors": {
+    "bg": "#f2ecbc",
+    "mantle": "#e5ddb0",
+    "surface": "#e7dba0",
+    "text": "#545464",
+    "subtext": "#716e61",
+    "accent1": "#cc6d00",
+    "accent2": "#b35b79",
+    "border_active": "#cc6d00",
+    "border_inactive": "#d5cea3",
+    "ok": "#6f894e",
+    "warn": "#de9800",
+    "urgent": "#c84053"
+  },
+  "waybar": {
+    "style": "flat-kanji",
+    "font": "JetBrainsMono Nerd Font",
+    "alpha": 0.96,
+    "border_alpha": 0.45,
+    "active_ws_style": "laser"
+  },
+  "hypr": {
+    "gaps_in": 4,
+    "gaps_out": 10,
+    "gaps_in_laptop": 3,
+    "gaps_out_laptop": 6,
+    "border_size": 2,
+    "resize_on_border": false,
+    "active_border_colors": ["rgba(cc6d00ee)", "rgba(b35b79cc)"],
+    "active_border_angle": 30,
+    "inactive_border_rgba": "rgba(a09cac88)",
+    "rounding": 6,
+    "rounding_power": 2.0,
+    "active_opacity": 1.0,
+    "inactive_opacity": 1.0,
+    "dim_inactive": false,
+    "dim_strength": 0.04,
+    "layer_blur": false,
+    "instant_wofi": false,
+    "blur": {
+      "enabled": true,
+      "size": 4,
+      "passes": 2,
+      "passes_laptop": 2,
+      "vibrancy": 0.10,
+      "noise": 0.012,
+      "contrast": 0.98,
+      "brightness": 1.02
+    },
+    "shadow": {
+      "enabled": true,
+      "range": 8,
+      "render_power": 3,
+      "color": "rgba(54546428)",
+      "color_inactive": "rgba(54546414)"
+    },
+    "curves": {
+      "katanaOut": [0.16, 1.0, 0.30, 1.0],
+      "inkFlow": [0.25, 1.0, 0.50, 1.0],
+      "inkExit": [0.40, 0.0, 1.00, 1.0]
+    },
+    "animations": {
+      "global": { "speed": 2.0, "bezier": "katanaOut" },
+      "border": { "speed": 2.5, "bezier": "katanaOut" },
+      "borderangle": { "enabled": false, "speed_desktop": 90, "speed_laptop": 25 },
+      "windows": { "speed": 2.0, "bezier": "katanaOut", "style": "slide" },
+      "windowsIn": { "speed": 1.9, "bezier": "katanaOut", "style": "popin 92%" },
+      "windowsOut": { "speed": 1.4, "bezier": "inkExit", "style": "popin 94%" },
+      "fade": { "speed": 1.8, "bezier": "katanaOut" },
+      "layersIn": { "speed": 1.8, "bezier": "katanaOut", "style": "fade" },
+      "layersOut": { "speed": 1.2, "bezier": "inkExit", "style": "fade" },
+      "workspaces": { "speed": 2.2, "bezier": "inkFlow", "style": "slide" }
+    }
+  },
+  "terminal": {
+    "alpha": 0.97,
+    "cursor": "#cc6d00",
+    "selection_bg": "#c9cbd1",
+    "ansi": [
+      "#1f1f28", "#c84053", "#6f894e", "#77713f", "#4d699b", "#b35b79", "#597b75", "#545464",
+      "#8a8980", "#d7474b", "#6e915f", "#836f4a", "#6693bf", "#624c83", "#5e857a", "#43436c"
+    ]
+  },
+  "nvim": {
+    "colorscheme": "kanagawa-lotus",
+    "transparent": false,
+    "bg_override": ""
+  }
+}

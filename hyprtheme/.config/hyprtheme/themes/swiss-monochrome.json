@@ -3,8 +3,12 @@
   "order": 23,
   "category": "minimal",
   "category_label": "Минимализм & Уют",
-  "name": "Swiss Brutalist Monochrome",
-  "subtitle": "Nothing OS / Teenage Engineering: OLED #000, углы 90° и оранжевый #ff4d00",
+  "name": "Swiss Brutalist (OLED 🌙 / Paper ☀️)",
+  "subtitle": "Nothing OS / Teenage Engineering: углы 90°, оранжевый акцент (#000 ночью / бумага днём)",
+  "adaptive": {
+    "dark": "swiss-monochrome",
+    "light": "swiss-monochrome-light"
+  },
   "cursor_theme": "Bibata-Modern-Ice",
   "cursor_size": 24,
   "wallpaper_style": "brutalist",
