@@ -16,19 +16,19 @@
     "surface": "#d8dee9",
     "text": "#2e3440",
     "subtext": "#4c566a",
-    "accent1": "#5e81ac",
-    "accent2": "#3c7f8c",
-    "border_active": "#5e81ac",
+    "accent1": "#3b608c",
+    "accent2": "#2c6a75",
+    "border_active": "#3b608c",
     "border_inactive": "#c5cedb",
-    "ok": "#5f814e",
-    "warn": "#a97d2c",
-    "urgent": "#bf616a"
+    "ok": "#426832",
+    "warn": "#825b12",
+    "urgent": "#a63a45"
   },
   "waybar": {
     "style": "islands",
     "font": "JetBrainsMono Nerd Font",
     "alpha": 0.84,
-    "border_alpha": 0.30,
+    "border_alpha": 0.3,
     "active_ws_style": "pill"
   },
   "hypr": {
@@ -38,7 +38,10 @@
     "gaps_out_laptop": 14,
     "border_size": 2,
     "resize_on_border": false,
-    "active_border_colors": ["rgba(5e81acee)", "rgba(81a1c1dd)", "rgba(3c7f8ccc)"],
+    "active_border_colors": [
+      "rgba(3b608cee)",
+      "rgba(2c6a75dd)"
+    ],
     "active_border_angle": 45,
     "inactive_border_rgba": "rgba(4c566a44)",
     "rounding": 10,
@@ -55,7 +58,7 @@
       "passes": 3,
       "passes_laptop": 3,
       "vibrancy": 0.14,
-      "noise": 0.020,
+      "noise": 0.02,
       "contrast": 0.96,
       "brightness": 1.03
     },
@@ -67,31 +70,102 @@
       "color_inactive": "rgba(2e344014)"
     },
     "curves": {
-      "easeOutExpo": [0.16, 1.0, 0.30, 1.0],
-      "frostGlide": [0.08, 0.92, 0.18, 1.0],
-      "polarFade": [0.25, 0.1, 0.25, 1.0],
-      "crispOut": [0.30, 0.0, 0.80, 0.15]
+      "easeOutExpo": [
+        0.16,
+        1.0,
+        0.3,
+        1.0
+      ],
+      "frostGlide": [
+        0.08,
+        0.92,
+        0.18,
+        1.0
+      ],
+      "polarFade": [
+        0.25,
+        0.1,
+        0.25,
+        1.0
+      ],
+      "crispOut": [
+        0.3,
+        0.0,
+        0.8,
+        0.15
+      ]
     },
     "animations": {
-      "global": { "speed": 7.0, "bezier": "easeOutExpo" },
-      "border": { "speed": 5.0, "bezier": "polarFade" },
-      "borderangle": { "enabled": false, "speed_desktop": 90, "speed_laptop": 25 },
-      "windows": { "speed": 4.2, "bezier": "easeOutExpo", "style": "slide" },
-      "windowsIn": { "speed": 4.0, "bezier": "frostGlide", "style": "popin 88%" },
-      "windowsOut": { "speed": 2.0, "bezier": "crispOut", "style": "popin 92%" },
-      "fade": { "speed": 2.8, "bezier": "polarFade" },
-      "layersIn": { "speed": 3.5, "bezier": "easeOutExpo", "style": "slide" },
-      "layersOut": { "speed": 1.8, "bezier": "crispOut", "style": "fade" },
-      "workspaces": { "speed": 3.8, "bezier": "frostGlide", "style": "slidefade 12%" }
+      "global": {
+        "speed": 7.0,
+        "bezier": "easeOutExpo"
+      },
+      "border": {
+        "speed": 5.0,
+        "bezier": "polarFade"
+      },
+      "borderangle": {
+        "enabled": false,
+        "speed_desktop": 90,
+        "speed_laptop": 25
+      },
+      "windows": {
+        "speed": 4.2,
+        "bezier": "easeOutExpo",
+        "style": "slide"
+      },
+      "windowsIn": {
+        "speed": 4.0,
+        "bezier": "frostGlide",
+        "style": "popin 88%"
+      },
+      "windowsOut": {
+        "speed": 2.0,
+        "bezier": "crispOut",
+        "style": "popin 92%"
+      },
+      "fade": {
+        "speed": 2.8,
+        "bezier": "polarFade"
+      },
+      "layersIn": {
+        "speed": 3.5,
+        "bezier": "easeOutExpo",
+        "style": "slide"
+      },
+      "layersOut": {
+        "speed": 1.8,
+        "bezier": "crispOut",
+        "style": "fade"
+      },
+      "workspaces": {
+        "speed": 3.8,
+        "bezier": "frostGlide",
+        "style": "slidefade 12%"
+      }
     }
   },
   "terminal": {
     "alpha": 0.93,
-    "cursor": "#5e81ac",
+    "cursor": "#3b608c",
     "selection_bg": "#cdd6e4",
     "ansi": [
-      "#3b4252", "#bf616a", "#5f814e", "#a97d2c", "#5e81ac", "#8f6789", "#3c7f8c", "#4c566a",
-      "#4c566a", "#c94f5a", "#6e945b", "#c08d32", "#4c729e", "#a2759c", "#4a92a1", "#2e3440"
+      "#3b4252",
+      "#ac5860",
+      "#5a7a4a",
+      "#916b26",
+      "#54739a",
+      "#8c6587",
+      "#3a7a87",
+      "#4c566a",
+      "#4c566a",
+      "#be4b55",
+      "#5b7a4b",
+      "#916b26",
+      "#4c729e",
+      "#8c6587",
+      "#3e7a86",
+      "#2e3440"
     ]
   },
   "nvim": {

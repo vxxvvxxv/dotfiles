@@ -17,7 +17,7 @@
     "mantle": "#07080c",
     "surface": "#121521",
     "text": "#d8f8ff",
-    "subtext": "#64748b",
+    "subtext": "#8598b0",
     "accent1": "#00f0ff",
     "accent2": "#fcee0a",
     "border_active": "#00f0ff",
@@ -29,7 +29,7 @@
   "waybar": {
     "style": "hud",
     "font": "SpaceMono Nerd Font",
-    "alpha": 0.90,
+    "alpha": 0.9,
     "border_alpha": 0.48,
     "active_ws_style": "laser"
   },
@@ -40,7 +40,11 @@
     "gaps_out_laptop": 14,
     "border_size": 2,
     "resize_on_border": false,
-    "active_border_colors": ["rgba(00f0ffee)", "rgba(00f0ffee)", "rgba(fcee0aee)"],
+    "active_border_colors": [
+      "rgba(00f0ffee)",
+      "rgba(00f0ffee)",
+      "rgba(fcee0aee)"
+    ],
     "active_border_angle": 45,
     "inactive_border_rgba": "rgba(00f0ff2e)",
     "rounding": 10,
@@ -56,7 +60,7 @@
       "size": 4,
       "passes": 2,
       "passes_laptop": 2,
-      "vibrancy": 0.30,
+      "vibrancy": 0.3,
       "noise": 0.025,
       "contrast": 1.12,
       "brightness": 0.96
@@ -69,31 +73,102 @@
       "color_inactive": "rgba(00000088)"
     },
     "curves": {
-      "hudSnap": [0.05, 0.95, 0.05, 1.0],
-      "hudGlitchIn": [0.10, 1.00, 0.15, 1.03],
-      "hudCutOut": [0.40, 0.00, 1.00, 1.00],
-      "linear": [0.0, 0.0, 1.0, 1.0]
+      "hudSnap": [
+        0.05,
+        0.95,
+        0.05,
+        1.0
+      ],
+      "hudGlitchIn": [
+        0.1,
+        1.0,
+        0.15,
+        1.03
+      ],
+      "hudCutOut": [
+        0.4,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "linear": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ]
     },
     "animations": {
-      "global": { "speed": 5.0, "bezier": "hudSnap" },
-      "border": { "speed": 2.5, "bezier": "hudSnap" },
-      "borderangle": { "enabled": true, "speed_desktop": 45, "speed_laptop": 18 },
-      "windows": { "speed": 3.2, "bezier": "hudGlitchIn", "style": "slide" },
-      "windowsIn": { "speed": 2.8, "bezier": "hudGlitchIn", "style": "popin 88%" },
-      "windowsOut": { "speed": 1.8, "bezier": "hudCutOut", "style": "popin 92%" },
-      "fade": { "speed": 2.2, "bezier": "hudSnap" },
-      "layersIn": { "speed": 2.5, "bezier": "hudSnap", "style": "slide" },
-      "layersOut": { "speed": 1.6, "bezier": "hudCutOut", "style": "fade" },
-      "workspaces": { "speed": 3.1, "bezier": "hudSnap", "style": "slidevert" }
+      "global": {
+        "speed": 5.0,
+        "bezier": "hudSnap"
+      },
+      "border": {
+        "speed": 2.5,
+        "bezier": "hudSnap"
+      },
+      "borderangle": {
+        "enabled": true,
+        "speed_desktop": 45,
+        "speed_laptop": 18
+      },
+      "windows": {
+        "speed": 3.2,
+        "bezier": "hudGlitchIn",
+        "style": "slide"
+      },
+      "windowsIn": {
+        "speed": 2.8,
+        "bezier": "hudGlitchIn",
+        "style": "popin 88%"
+      },
+      "windowsOut": {
+        "speed": 1.8,
+        "bezier": "hudCutOut",
+        "style": "popin 92%"
+      },
+      "fade": {
+        "speed": 2.2,
+        "bezier": "hudSnap"
+      },
+      "layersIn": {
+        "speed": 2.5,
+        "bezier": "hudSnap",
+        "style": "slide"
+      },
+      "layersOut": {
+        "speed": 1.6,
+        "bezier": "hudCutOut",
+        "style": "fade"
+      },
+      "workspaces": {
+        "speed": 3.1,
+        "bezier": "hudSnap",
+        "style": "slidevert"
+      }
     }
   },
   "terminal": {
-    "alpha": 0.90,
+    "alpha": 0.9,
     "cursor": "#fcee0a",
     "selection_bg": "#1b2838",
     "ansi": [
-      "#121521", "#ff003c", "#00ff9f", "#fcee0a", "#00b8ff", "#d600ff", "#00f0ff", "#d8f8ff",
-      "#334155", "#ff3366", "#33ffb5", "#fff24d", "#33c7ff", "#e24dff", "#5cf6ff", "#ffffff"
+      "#121521",
+      "#ff003c",
+      "#00ff9f",
+      "#fcee0a",
+      "#00b8ff",
+      "#d600ff",
+      "#00f0ff",
+      "#d8f8ff",
+      "#64748b",
+      "#ff3366",
+      "#33ffb5",
+      "#fff24d",
+      "#33c7ff",
+      "#e24dff",
+      "#5cf6ff",
+      "#ffffff"
     ]
   },
   "nvim": {

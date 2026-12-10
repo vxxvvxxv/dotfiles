@@ -215,12 +215,14 @@ class ThemePreviewArea(Gtk.DrawingArea):
         rad = min(7.0, hy.get("rounding", 10) * 0.45)
 
         eff_border = c["border_active"]
+        eff_accent = c["accent1"]
         draw_border = hy.get("border_size", 1) > 0
         if self.border_mode == "none":
             draw_border = False
         elif self.border_mode == "color" and len(self.border_color.lstrip("#")) == 6:
             draw_border = True
             eff_border = self.border_color
+            eff_accent = self.border_color
 
         # Outer card clip
         rounded_rect(ctx, 0, 0, w, h, 8)
@@ -233,7 +235,7 @@ class ThemePreviewArea(Gtk.DrawingArea):
         import cairo
 
         rg = cairo.RadialGradient(w * 0.25, h * 0.25, 4, w * 0.25, h * 0.25, w * 0.75)
-        r1, g1, b1 = hex_rgb(c["accent1"])
+        r1, g1, b1 = hex_rgb(eff_accent)
         r2, g2, b2 = hex_rgb(c["accent2"])
         rg.add_color_stop_rgba(0, r1, g1, b1, 0.26)
         rg.add_color_stop_rgba(0.6, r2, g2, b2, 0.10)
@@ -243,26 +245,26 @@ class ThemePreviewArea(Gtk.DrawingArea):
 
         # Mini Waybar at top
         if wb_style in ("flat-kanji", "brutalist"):
-            ctx.set_source_rgb(*(hex_rgb("#000000") if wb_style == "brutalist" else hex_rgb(c.get("mantle", c["bg"]))))
+            ctx.set_source_rgb(*hex_rgb(c.get("mantle", c["bg"])))
             ctx.rectangle(0, 0, w, 12)
             ctx.fill()
             if self.oled_bar_safe:
                 ctx.set_source_rgb(*hex_rgb(c["surface"]))
                 ctx.rectangle(6, 1, 14, 10)
                 ctx.fill()
-                ctx.set_source_rgba(*hex_rgb(c["accent1"]), 0.65)
+                ctx.set_source_rgba(*hex_rgb(eff_accent), 0.65)
                 ctx.rectangle(6, 10, 14, 1.5)
                 ctx.fill()
             else:
-                ctx.set_source_rgb(*hex_rgb(c["accent1"]))
+                ctx.set_source_rgb(*hex_rgb(eff_accent))
                 ctx.rectangle(6, 0 if wb_style == "brutalist" else 10, 14, 12 if wb_style == "brutalist" else 2)
                 ctx.fill()
         elif wb_style == "shelf":
             rounded_rect(ctx, 5, 3, w - 10, 10, 3)
-            ctx.set_source_rgb(*hex_rgb(c["surface"]))
+            ctx.set_source_rgb(*hex_rgb(c["bg"]))
             ctx.fill()
             rounded_rect(ctx, 7, 5, 12, 6, 2)
-            ctx.set_source_rgb(*(hex_rgb(c["bg"]) if self.oled_bar_safe else hex_rgb(c["accent1"])))
+            ctx.set_source_rgb(*(hex_rgb(c["surface"]) if self.oled_bar_safe else hex_rgb(eff_accent)))
             ctx.fill()
         else:
             ir = 0 if wb_style == "hud" else 4
@@ -271,7 +273,7 @@ class ThemePreviewArea(Gtk.DrawingArea):
                 ctx.set_source_rgba(*hex_rgb(c.get("mantle", c["surface"])), 0.88)
                 ctx.fill()
             rounded_rect(ctx, 8, 5.5, 9, 6, max(0, ir - 1))
-            ctx.set_source_rgb(*(hex_rgb(c["surface"]) if self.oled_bar_safe else hex_rgb(c["accent1"])))
+            ctx.set_source_rgb(*(hex_rgb(c["surface"]) if self.oled_bar_safe else hex_rgb(eff_accent)))
             ctx.fill()
 
         # Mini tiled windows (Active left + 2 stacked right)
@@ -294,7 +296,7 @@ class ThemePreviewArea(Gtk.DrawingArea):
             ctx.fill()
 
         # Faux code lines inside active window
-        for idx, (col, lw) in enumerate([(c["accent2"], 0.45), (c["accent1"], 0.72), (c["text"], 0.58)]):
+        for idx, (col, lw) in enumerate([(c["accent2"], 0.45), (eff_accent, 0.72), (c["text"], 0.58)]):
             ctx.set_source_rgba(*hex_rgb(col), 0.85)
             ctx.rectangle(pad + 6, top_y + 7 + idx * 7, (left_w - 14) * lw, 2.5)
             ctx.fill()
@@ -313,7 +315,7 @@ class ThemePreviewArea(Gtk.DrawingArea):
                 ctx.fill()
 
         # Bottom color swatch strip
-        swatches = [c["bg"], c["surface"], eff_border, c["accent1"], c["accent2"], c["ok"], c["text"]]
+        swatches = [c["bg"], c["surface"], eff_border, eff_accent, c["accent2"], c["ok"], c["text"]]
         sw_w = w / len(swatches)
         for i, col in enumerate(swatches):
             ctx.set_source_rgb(*hex_rgb(col))
@@ -660,11 +662,11 @@ class HyprthemeWindow(Adw.ApplicationWindow):
         meta_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         info_box.append(meta_lbl)
 
-        # Border Color & OLED Presets Row
+        # Accent & Border Presets Row
         border_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
         border_row.set_margin_top(3)
 
-        b_title = Gtk.Label(label="Рамка:", xalign=0.0)
+        b_title = Gtk.Label(label="Акцент:", xalign=0.0)
         b_title.add_css_class("caption")
         b_title.add_css_class("dim-label")
         border_row.append(b_title)
@@ -675,7 +677,7 @@ class HyprthemeWindow(Adw.ApplicationWindow):
             btn_auto.add_css_class("border-chip-active")
         else:
             btn_auto.add_css_class("flat")
-        btn_auto.set_tooltip_text(f"Исходная рамка темы ({t['colors']['border_active']})")
+        btn_auto.set_tooltip_text(f"Исходный акцент и рамка темы ({t['colors']['accent1']})")
         btn_auto.connect("clicked", self._on_border_selected, tid, "default")
         border_row.append(btn_auto)
 
@@ -685,7 +687,7 @@ class HyprthemeWindow(Adw.ApplicationWindow):
             btn_none.add_css_class("border-chip-active")
         else:
             btn_none.add_css_class("flat")
-        btn_none.set_tooltip_text("Без рамки (0px — максимальная защита OLED)")
+        btn_none.set_tooltip_text("Без рамки окон (0px — максимальная защита OLED)")
         btn_none.connect("clicked", self._on_border_selected, tid, "none")
         border_row.append(btn_none)
 
@@ -705,12 +707,12 @@ class HyprthemeWindow(Adw.ApplicationWindow):
             border_row.append(sw_btn)
 
         # Arbitrary Color Picker (Gtk.ColorDialogButton)
-        cdlg = Gtk.ColorDialog(title=f"Цвет рамки — {t.get('name', tid)}", with_alpha=False)
+        cdlg = Gtk.ColorDialog(title=f"Акцент и рамка — {t.get('name', tid)}", with_alpha=False)
         cbtn = Gtk.ColorDialogButton(dialog=cdlg)
         cbtn.set_valign(Gtk.Align.CENTER)
-        cbtn.set_tooltip_text("Палитра / пипетка: выбрать любой свой цвет рамки")
+        cbtn.set_tooltip_text("Палитра / пипетка: перекрасить акцент всей темы (Waybar, Wofi, рамки, OSD, Neovim)")
         init_rgba = Gdk.RGBA()
-        init_hex = bcol if (bmode == "color" and len(bcol) == 7) else t["colors"]["border_active"]
+        init_hex = bcol if (bmode == "color" and len(bcol) == 7) else t["colors"]["accent1"]
         if not init_rgba.parse(init_hex):
             init_rgba.parse("#3f3f46")
         cbtn.set_rgba(init_rgba)
@@ -764,14 +766,14 @@ class HyprthemeWindow(Adw.ApplicationWindow):
         self._apply_border_choice(theme_id, value)
 
     def _apply_border_choice(self, theme_id: str, value: str) -> None:
-        self.status_label.set_text(f"Обновление рамки для {theme_id} ({value})...")
+        self.status_label.set_text(f"Обновление акцента для {theme_id} ({value})...")
 
         def worker() -> None:
             subprocess.run([str(HYPRTHEME_BIN), "border", theme_id, value], check=False)
             msg = (
-                f"Рамка темы {theme_id}: {value} (применено на лету)"
+                f"Акцент темы {theme_id}: {value} (перекрашено на лету)"
                 if theme_id == self.active_id
-                else f"Рамка темы {theme_id}: {value} (сохранено)"
+                else f"Акцент темы {theme_id}: {value} (сохранено)"
             )
             GLib.idle_add(self._reload_overrides_ui, msg)
 

@@ -40,7 +40,11 @@
     "gaps_out_laptop": 16,
     "border_size": 2,
     "resize_on_border": false,
-    "active_border_colors": ["rgba(7aa2f7ee)", "rgba(bb9af7ee)", "rgba(7dcfffee)"],
+    "active_border_colors": [
+      "rgba(7aa2f7ee)",
+      "rgba(bb9af7ee)",
+      "rgba(7dcfffee)"
+    ],
     "active_border_angle": 45,
     "inactive_border_rgba": "rgba(292e42bf)",
     "rounding": 14,
@@ -69,22 +73,79 @@
       "color_inactive": "rgba(0f0f17aa)"
     },
     "curves": {
-      "neonOvershoot": [0.05, 0.90, 0.10, 1.10],
-      "neonSoftBounce": [0.16, 1.00, 0.30, 1.06],
-      "neonSnappyOut": [0.36, 0.00, 0.66, -0.05],
-      "linear": [0.0, 0.0, 1.0, 1.0]
+      "neonOvershoot": [
+        0.05,
+        0.9,
+        0.1,
+        1.1
+      ],
+      "neonSoftBounce": [
+        0.16,
+        1.0,
+        0.3,
+        1.06
+      ],
+      "neonSnappyOut": [
+        0.36,
+        0.0,
+        0.66,
+        -0.05
+      ],
+      "linear": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ]
     },
     "animations": {
-      "global": { "speed": 8.0, "bezier": "neonSoftBounce" },
-      "border": { "speed": 6.0, "bezier": "neonSoftBounce" },
-      "borderangle": { "enabled": true, "speed_desktop": 90, "speed_laptop": 28 },
-      "windows": { "speed": 5.0, "bezier": "neonOvershoot", "style": "popin 82%" },
-      "windowsIn": { "speed": 4.8, "bezier": "neonOvershoot", "style": "popin 78%" },
-      "windowsOut": { "speed": 3.0, "bezier": "neonSnappyOut", "style": "popin 85%" },
-      "fade": { "speed": 3.5, "bezier": "neonSoftBounce" },
-      "layersIn": { "speed": 4.2, "bezier": "neonOvershoot", "style": "popin 88%" },
-      "layersOut": { "speed": 2.4, "bezier": "neonSnappyOut", "style": "fade" },
-      "workspaces": { "speed": 5.2, "bezier": "neonSoftBounce", "style": "slidefade 18%" }
+      "global": {
+        "speed": 8.0,
+        "bezier": "neonSoftBounce"
+      },
+      "border": {
+        "speed": 6.0,
+        "bezier": "neonSoftBounce"
+      },
+      "borderangle": {
+        "enabled": true,
+        "speed_desktop": 90,
+        "speed_laptop": 28
+      },
+      "windows": {
+        "speed": 5.0,
+        "bezier": "neonOvershoot",
+        "style": "popin 82%"
+      },
+      "windowsIn": {
+        "speed": 4.8,
+        "bezier": "neonOvershoot",
+        "style": "popin 78%"
+      },
+      "windowsOut": {
+        "speed": 3.0,
+        "bezier": "neonSnappyOut",
+        "style": "popin 85%"
+      },
+      "fade": {
+        "speed": 3.5,
+        "bezier": "neonSoftBounce"
+      },
+      "layersIn": {
+        "speed": 4.2,
+        "bezier": "neonOvershoot",
+        "style": "popin 88%"
+      },
+      "layersOut": {
+        "speed": 2.4,
+        "bezier": "neonSnappyOut",
+        "style": "fade"
+      },
+      "workspaces": {
+        "speed": 5.2,
+        "bezier": "neonSoftBounce",
+        "style": "slidefade 18%"
+      }
     }
   },
   "terminal": {
@@ -92,8 +153,22 @@
     "cursor": "#c0caf5",
     "selection_bg": "#283457",
     "ansi": [
-      "#15161e", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6",
-      "#414868", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#c0caf5"
+      "#15161e",
+      "#f7768e",
+      "#9ece6a",
+      "#e0af68",
+      "#7aa2f7",
+      "#bb9af7",
+      "#7dcfff",
+      "#a9b1d6",
+      "#6b7399",
+      "#f7768e",
+      "#9ece6a",
+      "#e0af68",
+      "#7aa2f7",
+      "#bb9af7",
+      "#7dcfff",
+      "#c0caf5"
     ]
   },
   "nvim": {

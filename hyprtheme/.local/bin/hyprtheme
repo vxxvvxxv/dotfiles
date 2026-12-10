@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import copy
 import glob
+import hashlib
 import json
 import math
 import os
@@ -66,6 +67,68 @@ def save_overrides(data: dict) -> None:
     write_atomic(OVERRIDES_FILE, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
+def strip_hash(hex_color: str) -> str:
+    return hex_color.lstrip("#").lower()
+
+
+def hex_to_rgb_ints(hex_color: str) -> tuple[int, int, int]:
+    h = strip_hash(hex_color)
+    if len(h) != 6:
+        return (128, 128, 128)
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+
+
+def relative_luminance(hex_color: str) -> float:
+    r, g, b = hex_to_rgb_ints(hex_color)
+    def lin(ch: int) -> float:
+        s = ch / 255.0
+        return s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+
+def contrast_ratio(hex1: str, hex2: str) -> float:
+    l1 = relative_luminance(hex1)
+    l2 = relative_luminance(hex2)
+    hi, lo = (l1, l2) if l1 >= l2 else (l2, l1)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def contrast_fg(bg_hex: str, dark_fg: str = "#111113", light_fg: str = "#ffffff") -> str:
+    return light_fg if contrast_ratio(bg_hex, light_fg) >= contrast_ratio(bg_hex, dark_fg) else dark_fg
+
+
+def blend_hex(hex1: str, hex2: str, ratio: float) -> str:
+    r1, g1, b1 = hex_to_rgb_ints(hex1)
+    r2, g2, b2 = hex_to_rgb_ints(hex2)
+    t = max(0.0, min(1.0, ratio))
+    r = round(r1 * (1.0 - t) + r2 * t)
+    g = round(g1 * (1.0 - t) + g2 * t)
+    b = round(b1 * (1.0 - t) + b2 * t)
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def ensure_contrast(fg_hex: str, bg_hex: str, min_ratio: float = 4.6) -> str:
+    if contrast_ratio(fg_hex, bg_hex) >= min_ratio:
+        return "#" + strip_hash(fg_hex)
+    target = "#ffffff" if relative_luminance(bg_hex) < 0.35 else "#000000"
+    lo, hi = 0.0, 1.0
+    best = target
+    for _ in range(18):
+        mid = (lo + hi) / 2.0
+        cand = blend_hex(fg_hex, target, mid)
+        if contrast_ratio(cand, bg_hex) >= min_ratio:
+            best = cand
+            hi = mid
+        else:
+            lo = mid
+    return best
+
+
+def is_neutral_gray(hex_color: str, threshold: int = 18) -> bool:
+    r, g, b = hex_to_rgb_ints(hex_color)
+    return (max(r, g, b) - min(r, g, b)) <= threshold
+
+
 def apply_user_overrides(theme: dict, parent_id: str, overrides: dict | None = None) -> dict:
     ov = overrides if overrides is not None else load_overrides()
     t = copy.deepcopy(theme)
@@ -85,14 +148,57 @@ def apply_user_overrides(theme: dict, parent_id: str, overrides: dict | None = N
         t["hypr"]["border_size"] = 0
     elif bmode == "color" and is_valid_hex_color(bcol):
         norm_hex = "#" + strip_hash(bcol)
+        orig_acc1 = strip_hash(t["colors"]["accent1"])
+        orig_bact = strip_hash(t["colors"]["border_active"])
+        is_light = bool(t.get("is_light", False))
+
         t["hypr"]["border_size"] = max(1, int(t["hypr"].get("border_size", 1)))
         t["hypr"]["active_border_colors"] = [hypr_rgba(norm_hex, 0.95)]
         t["colors"]["border_active"] = norm_hex
+        t["colors"]["accent1"] = norm_hex
+
+        # Harmonize vivid accent2 so Waybar gradients/HUD stripes/language don't clash with the chosen accent
+        if not is_neutral_gray(t["colors"]["accent2"]):
+            companion_target = "#000000" if is_light else "#ffffff"
+            t["colors"]["accent2"] = blend_hex(norm_hex, companion_target, 0.22)
+
+        # Update Hyprspace overview borders if explicitly defined in theme JSON
+        if isinstance(t.get("overview"), dict):
+            if "panelBorderColor" in t["overview"]:
+                t["overview"]["panelBorderColor"] = hypr_rgba(norm_hex, 0.85)
+            if "workspaceActiveBorder" in t["overview"]:
+                t["overview"]["workspaceActiveBorder"] = hypr_rgba(norm_hex, 0.93)
+
+        # Update colored Hyprland window shadow glow if it used the theme's original accent
+        sh = t["hypr"].get("shadow", {})
+        sh_col = str(sh.get("color", ""))
+        if orig_acc1 and orig_acc1 in sh_col.lower():
+            sh["color"] = sh_col.lower().replace(orig_acc1, strip_hash(norm_hex))
+
+        # Update Foot cursor & any ANSI slot that explicitly matched the theme's original accent
+        term = t.setdefault("terminal", {})
+        cur = strip_hash(str(term.get("cursor", orig_acc1)))
+        if cur in (orig_acc1, orig_bact):
+            term["cursor"] = ensure_contrast(norm_hex, t["colors"]["bg"], 3.5)
+        ansi = term.get("ansi")
+        if isinstance(ansi, list):
+            acc_ansi = ensure_contrast(norm_hex, t["colors"]["bg"], 4.2)
+            for idx, a_col in enumerate(ansi):
+                if strip_hash(str(a_col)) == orig_acc1:
+                    ansi[idx] = acc_ansi
+
+    # Derived contrast-safe tokens for all generators (always safe even for dark custom accents on dark bg)
+    c = t["colors"]
+    t["_ui"] = {
+        "accent_fill": ensure_contrast(c["accent1"], c["bg"], 2.3),
+        "accent_fg": ensure_contrast(c["accent1"], c["mantle"], 4.6),
+        "accent_fg_bg": ensure_contrast(c["accent1"], c["bg"], 4.6),
+        "accent_fg_surface": ensure_contrast(c["accent1"], c["surface"], 4.6),
+        "accent2_fg": ensure_contrast(c["accent2"], c["mantle"], 4.6),
+        "on_accent": contrast_fg(c["accent1"], "#111113", "#ffffff"),
+        "on_urgent": contrast_fg(c["urgent"], "#111113", "#ffffff"),
+    }
     return t
-
-
-def strip_hash(hex_color: str) -> str:
-    return hex_color.lstrip("#").lower()
 
 
 def hex_to_rgb_floats(hex_color: str) -> tuple[float, float, float]:
@@ -191,13 +297,26 @@ def ensure_wallpaper(theme: dict) -> Path:
         if cp.is_file():
             return cp
 
+    style = theme.get("wallpaper_style", "aura")
+    c = theme["colors"]
+    is_light = bool(theme.get("is_light", False))
+    sig_raw = "|".join([
+        style,
+        "L" if is_light else "D",
+        c["bg"],
+        c["surface"],
+        c["accent1"],
+        c["accent2"],
+        c["border_inactive"],
+        "v2",
+    ])
+    sig_hash = hashlib.sha256(sig_raw.encode("utf-8")).hexdigest()[:8]
+
     CACHE_WALL_DIR.mkdir(parents=True, exist_ok=True)
-    out_png = CACHE_WALL_DIR / f"{theme['id']}.png"
+    out_png = CACHE_WALL_DIR / f"{theme['id']}-{sig_hash}.png"
     if out_png.is_file():
         return out_png
 
-    style = theme.get("wallpaper_style", "aura")
-    c = theme["colors"]
     try:
         import cairo
 
@@ -214,23 +333,27 @@ def ensure_wallpaper(theme: dict) -> Path:
         base_grad = cairo.LinearGradient(0, 0, W, H)
         base_grad.add_color_stop_rgb(0.0, bg_r, bg_g, bg_b)
         base_grad.add_color_stop_rgb(0.55, (bg_r * 3 + sf_r) / 4, (bg_g * 3 + sf_g) / 4, (bg_b * 3 + sf_b) / 4)
-        base_grad.add_color_stop_rgb(1.0, bg_r * 0.85, bg_g * 0.85, bg_b * 0.85)
+        end_mult = 0.96 if is_light else 0.85
+        base_grad.add_color_stop_rgb(1.0, bg_r * end_mult, bg_g * end_mult, bg_b * end_mult)
         ctx.set_source(base_grad)
         ctx.paint()
 
         if style == "brutalist":
-            # Pure OLED black/zinc with subtle Swiss dot matrix & single signal crosshair
-            ctx.set_source_rgb(bg_r * 0.5, bg_g * 0.5, bg_b * 0.5)
+            # Pure OLED black/zinc (dark) or clean architectural paper (light) with Swiss dot matrix & signal reticle
+            if is_light:
+                ctx.set_source_rgb(bg_r, bg_g, bg_b)
+            else:
+                ctx.set_source_rgb(bg_r * 0.5, bg_g * 0.5, bg_b * 0.5)
             ctx.paint()
             bi_r, bi_g, bi_b = hex_to_rgb_floats(c["border_inactive"])
-            ctx.set_source_rgba(bi_r, bi_g, bi_b, 0.42)
+            ctx.set_source_rgba(bi_r, bi_g, bi_b, 0.48 if is_light else 0.42)
             step = 80
             for x in range(step, W, step):
                 for y in range(step, H, step):
                     ctx.arc(x, y, 1.6, 0, math.tau)
                     ctx.fill()
-            # Subtle signal orange corner reticle
-            ctx.set_source_rgba(a1_r, a1_g, a1_b, 0.75)
+            # Subtle accent corner reticle
+            ctx.set_source_rgba(a1_r, a1_g, a1_b, 0.82 if is_light else 0.75)
             ctx.set_line_width(2.0)
             cx, cy = W - 320, H - 240
             ctx.move_to(cx - 28, cy)
@@ -448,6 +571,15 @@ return {{
 
 def generate_waybar_files(theme: dict, parent_theme: dict) -> tuple[str, str]:
     c = theme["colors"]
+    ui = theme.get("_ui") or {
+        "accent_fill": ensure_contrast(c["accent1"], c["bg"], 2.3),
+        "accent_fg": ensure_contrast(c["accent1"], c["mantle"], 4.6),
+        "accent_fg_bg": ensure_contrast(c["accent1"], c["bg"], 4.6),
+        "accent_fg_surface": ensure_contrast(c["accent1"], c["surface"], 4.6),
+        "accent2_fg": ensure_contrast(c["accent2"], c["mantle"], 4.6),
+        "on_accent": contrast_fg(c["accent1"], "#111113", "#ffffff"),
+        "on_urgent": contrast_fg(c["urgent"], "#111113", "#ffffff"),
+    }
     h = theme["hypr"]
     wb = theme.get("waybar", {})
     style_kind = wb.get("style", "islands")
@@ -457,6 +589,7 @@ def generate_waybar_files(theme: dict, parent_theme: dict) -> tuple[str, str]:
     surf_rgba = hex_to_rgba_css(c["surface"], min(1.0, glass_alpha + 0.08))
     border_rgba = hex_to_rgba_css(c["border_active"], float(wb.get("border_alpha", 0.30)))
     inact_border_rgba = hex_to_rgba_css(c["border_inactive"], 0.65)
+    tt_rad = 0 if (style_kind in ("brutalist", "hud") or h.get("rounding", 10) == 0) else min(10, h.get("rounding", 10))
 
     # Workspace icons / formatting in waybar-theme.jsonc
     ws_cfg: dict = {"all-outputs": False}
@@ -489,18 +622,28 @@ def generate_waybar_files(theme: dict, parent_theme: dict) -> tuple[str, str]:
         indent=2,
     )
 
+    pad_y = "4px" if style_kind in ("flat-kanji", "brutalist") else "2px"
     common_states = f"""
 #battery.charging, #battery.plugged {{ color: {c['ok']}; }}
 #battery.warning:not(.charging) {{ color: {c['warn']}; }}
 #battery.critical:not(.charging) {{ color: {c['urgent']}; }}
 #pulseaudio.muted, #network.disconnected {{ color: {c['subtext']}; opacity: 0.7; }}
-#custom-theme {{ color: {c['accent1']}; padding: 2px 9px 2px 7px; }}
-#custom-expand {{ padding: 2px 7px 2px 6px; color: {c['subtext']}; }}
-#network {{ padding: 2px 10px 2px 8px; }}
-#language {{ padding: 2px 7px; color: {c['accent2']}; font-weight: 700; }}
-#clock {{ padding: 2px 10px 2px 8px; color: {c['text']}; }}
-#tray {{ padding: 2px 6px; }}
+#custom-theme {{ color: {ui['accent_fg']}; padding: {pad_y} 9px {pad_y} 7px; }}
+#custom-expand {{ padding: {pad_y} 7px {pad_y} 6px; color: {c['subtext']}; }}
+#network {{ padding: {pad_y} 10px {pad_y} 8px; }}
+#language {{ padding: {pad_y} 7px; color: {ui['accent2_fg']}; font-weight: 700; }}
+#clock {{ padding: {pad_y} 10px {pad_y} 8px; color: {c['text']}; }}
+#tray {{ padding: {pad_y} 6px; }}
 #temperature {{ color: {c['subtext']}; }}
+#temperature.critical {{ color: {c['urgent']}; font-weight: 800; }}
+tooltip {{
+    background: {c['mantle']};
+    border: 1px solid {c['border_active']};
+    border-radius: {tt_rad}px;
+}}
+tooltip label {{
+    color: {c['text']};
+}}
 """
 
     if style_kind == "flat-kanji":
@@ -535,10 +678,10 @@ window#waybar {{
 #workspaces button.active {{
     background: {c['surface']};
     color: {c['text']};
-    box-shadow: inset 0 -2px 0 {c['accent1']};
+    box-shadow: inset 0 -2px 0 {ui['accent_fill']};
 }}
-#workspaces button.urgent {{ background: {c['urgent']}; color: {c['bg']}; }}
-#workspaces button:hover {{ background: {c['surface']}; color: {c['accent1']}; }}
+#workspaces button.urgent {{ background: {c['urgent']}; color: {ui['on_urgent']}; }}
+#workspaces button:hover {{ background: {c['surface']}; color: {ui['accent_fg_surface']}; }}
 #window {{ color: {c['subtext']}; font-weight: 500; }}
 #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
     padding: 4px 8px;
@@ -550,11 +693,12 @@ window#waybar {{
 {common_states}
 #custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
     background: {c['surface']};
-    color: {c['accent1']};
+    color: {ui['accent_fg_surface']};
 }}
 """
     elif style_kind == "shelf":
         margin_x = max(8, h.get("gaps_out_laptop", 10))
+        shelf_hover_fg = ensure_contrast(c["accent1"], c["border_inactive"], 4.5)
         css = f"""/* Waybar: Warm Matte Shelf ({theme['name']}) */
 * {{
     font-family: "{font}", "CaskaydiaCove Nerd Font", "Symbols Nerd Font", sans-serif;
@@ -584,8 +728,8 @@ window#waybar > box {{
     font-weight: 700;
     transition: all 0.2s ease;
 }}
-#workspaces button.active {{ background: {c['accent1']}; color: {c['bg']}; }}
-#workspaces button.urgent {{ background: {c['urgent']}; color: {c['bg']}; }}
+#workspaces button.active {{ background: {c['accent1']}; color: {ui['on_accent']}; }}
+#workspaces button.urgent {{ background: {c['urgent']}; color: {ui['on_urgent']}; }}
 #workspaces button:hover {{ background: {c['surface']}; color: {c['text']}; }}
 #window {{ color: {c['subtext']}; font-weight: 500; }}
 #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
@@ -599,7 +743,7 @@ window#waybar > box {{
 {common_states}
 #custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
     background: {c['border_inactive']};
-    color: {c['accent1']};
+    color: {shelf_hover_fg};
 }}
 """
     elif style_kind == "brutalist":
@@ -626,8 +770,8 @@ window#waybar {{
     border-right: 1px solid {c['surface']};
     font-weight: 800;
 }}
-#workspaces button.active {{ background: {c['accent1']}; color: {c['mantle']}; }}
-#workspaces button.urgent {{ background: {c['urgent']}; color: {c['mantle']}; }}
+#workspaces button.active {{ background: {c['accent1']}; color: {ui['on_accent']}; }}
+#workspaces button.urgent {{ background: {c['urgent']}; color: {ui['on_urgent']}; }}
 #workspaces button:hover {{ background: {c['surface']}; color: {c['text']}; }}
 #window {{ color: {c['subtext']}; }}
 #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
@@ -638,13 +782,16 @@ window#waybar {{
 }}
 {common_states}
 #clock {{ background: {c['surface']}; padding: 4px 11px; }}
-#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
+#custom-expand:hover, #temperature:hover, #temperature.critical:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #battery.charging:hover, #battery.plugged:hover, #battery.warning:not(.charging):hover, #battery.critical:not(.charging):hover, #language:hover, #custom-theme:hover, #clock:hover {{
     background: {c['accent1']};
-    color: {c['mantle']};
+    color: {ui['on_accent']};
 }}
 """
     elif style_kind == "hud":
         margin_x = h.get("gaps_out_laptop", 14)
+        hud_ws_bg = blend_hex(c["mantle"], c["accent1"], 0.18)
+        hud_ws_fg = ensure_contrast(c["accent1"], hud_ws_bg, 4.6)
+        hud_hover_fg = ensure_contrast(c["accent2"], hud_ws_bg, 4.6)
         css = f"""/* Waybar: Cyberpunk Tactical HUD ({theme['name']}) */
 * {{
     font-family: "{font}", "SpaceMono Nerd Font", "JetBrainsMono Nerd Font", "Symbols Nerd Font", monospace;
@@ -675,12 +822,12 @@ window#waybar.empty .modules-center {{ background: transparent; border-color: tr
 }}
 #workspaces button.active {{
     background: {hex_to_rgba_css(c['accent1'], 0.18)};
-    color: {c['accent1']};
+    color: {hud_ws_fg};
     box-shadow: inset 0 2px 0 {c['accent2']};
 }}
-#workspaces button.urgent {{ background: {c['urgent']}; color: {c['bg']}; }}
-#workspaces button:hover {{ background: {c['surface']}; color: {c['accent2']}; }}
-#window {{ color: {c['accent1']}; }}
+#workspaces button.urgent {{ background: {c['urgent']}; color: {ui['on_urgent']}; }}
+#workspaces button:hover {{ background: {c['surface']}; color: {ensure_contrast(c['accent2'], c['surface'], 4.6)}; }}
+#window {{ color: {ui['accent_fg']}; }}
 #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
     padding: 2px 8px;
     margin: 0 1px;
@@ -689,7 +836,7 @@ window#waybar.empty .modules-center {{ background: transparent; border-color: tr
 {common_states}
 #custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
     background: {hex_to_rgba_css(c['accent1'], 0.18)};
-    color: {c['accent2']};
+    color: {hud_hover_fg};
 }}
 """
     else:
@@ -701,16 +848,18 @@ window#waybar.empty .modules-center {{ background: transparent; border-color: tr
         if active_ws_style == "laser":
             act_ws_css = f"""
     background: {c['surface']};
-    color: {c['accent1']};
-    box-shadow: inset 0 -2px 0 {c['accent2']};"""
+    color: {ui['accent_fg_surface']};
+    box-shadow: inset 0 -2px 0 {ui['accent_fill']};"""
         elif active_ws_style == "gradient":
+            grad_mid = blend_hex(c["accent1"], c["accent2"], 0.5)
+            grad_fg = contrast_fg(grad_mid, "#111113", "#ffffff")
             act_ws_css = f"""
     background: linear-gradient(135deg, {c['accent1']}, {c['accent2']});
-    color: {c['bg']};"""
+    color: {grad_fg};"""
         else:
             act_ws_css = f"""
     background: {c['accent1']};
-    color: {c['bg']};"""
+    color: {ui['on_accent']};"""
 
         css = f"""/* Waybar: 3 Floating Islands ({theme['name']}) */
 * {{
@@ -752,7 +901,7 @@ window#waybar.empty .modules-center {{
 }}
 #workspaces button.active {{{act_ws_css}
 }}
-#workspaces button.urgent {{ background: {c['urgent']}; color: {c['bg']}; }}
+#workspaces button.urgent {{ background: {c['urgent']}; color: {ui['on_urgent']}; }}
 #workspaces button:hover {{ background: {surf_rgba}; color: {c['text']}; }}
 #window {{ color: {c['subtext']}; font-weight: 500; }}
 #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
@@ -765,7 +914,7 @@ window#waybar.empty .modules-center {{
 {common_states}
 #custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
     background: {surf_rgba};
-    color: {c['accent1']};
+    color: {ui['accent_fg_surface']};
 }}
 """
     if theme.get("_oled_bar_safe", False) and not theme.get("is_light", False):
@@ -788,8 +937,8 @@ window#waybar > box,
 }}
 #workspaces button.active {{
     background: {c['surface']};
-    color: {c['accent1']};
-    box-shadow: inset 0 -2px 0 {hex_to_rgba_css(c['accent1'], 0.55)};
+    color: {ui['accent_fg_surface']};
+    box-shadow: inset 0 -2px 0 {hex_to_rgba_css(ui['accent_fill'], 0.55)};
 }}
 """
     return css, theme_jsonc
@@ -797,12 +946,17 @@ window#waybar > box,
 
 def generate_wofi_css(theme: dict) -> str:
     c = theme["colors"]
+    ui = theme.get("_ui") or {
+        "accent_fill": ensure_contrast(c["accent1"], c["bg"], 2.3),
+        "accent_fg_surface": ensure_contrast(c["accent1"], c["surface"], 4.6),
+    }
     h = theme["hypr"]
     rad = 0 if h.get("rounding_power", 2.0) == 1.0 else h["rounding"]
     inner_rad = max(0, rad - 4)
     alpha = 0.84 if h["blur"].get("enabled", True) else 0.98
     bg_rgba = hex_to_rgba_css(c["bg"], alpha)
-    sel_rgba = hex_to_rgba_css(c["accent1"], 0.18)
+    sel_rgba = hex_to_rgba_css(c["accent1"], 0.16)
+    win_border = f"1px solid {c['border_inactive']}" if h["border_size"] == 0 else f"{h['border_size']}px solid {c['border_active']}"
 
     return f"""/* Auto-generated Wofi theme: {theme['name']} */
 * {{
@@ -814,7 +968,7 @@ def generate_wofi_css(theme: dict) -> str:
 window {{
     margin: 0;
     padding: 10px;
-    border: {max(1, h['border_size'])}px solid {c['border_active']};
+    border: {win_border};
     border-radius: {rad}px;
     background-color: {bg_rgba};
 }}
@@ -837,10 +991,10 @@ window {{
     background-color: {c['surface']};
 }}
 #input:focus {{
-    border-color: {c['accent1']};
+    border-color: {ui['accent_fill']};
 }}
 #input image {{
-    color: {c['accent1']};
+    color: {ui['accent_fg_surface']};
     margin-right: 8px;
 }}
 #entry {{
@@ -855,10 +1009,10 @@ window {{
 }}
 #entry:selected {{
     background-color: {sel_rgba};
-    border-left: 3px solid {c['accent1']};
+    border-left: 3px solid {ui['accent_fill']};
 }}
 #entry:selected #text {{
-    color: {c['accent1']};
+    color: {c['text']};
     font-weight: 700;
 }}
 """
@@ -866,14 +1020,22 @@ window {{
 
 def generate_swaync_swayosd_css(theme: dict) -> tuple[str, str]:
     c = theme["colors"]
+    ui = theme.get("_ui") or {
+        "accent_fill": ensure_contrast(c["accent1"], c["bg"], 2.3),
+        "on_accent": contrast_fg(c["accent1"], "#111113", "#ffffff"),
+    }
     h = theme["hypr"]
     rad = 0 if h.get("rounding_power", 2.0) == 1.0 else min(14, h["rounding"])
     alpha = 0.85 if h["blur"].get("enabled", True) else 0.97
     bg_rgba = hex_to_rgba_css(c["bg"], alpha)
     surf_rgba = hex_to_rgba_css(c["surface"], min(1.0, alpha + 0.08))
+    hover_surface = blend_hex(c["surface"], c["text"], 0.08)
     sh = strip_hash(c["surface"])
     surf_rgb_csv = f"{int(sh[0:2], 16)}, {int(sh[2:4], 16)}, {int(sh[4:6], 16)}"
     border_rgba = hex_to_rgba_css(c["border_active"], 0.55)
+    trough_rgba = hex_to_rgba_css(c["text"], 0.18)
+    cc_border = f"1px solid {hex_to_rgba_css(c['border_inactive'], 0.65)}" if h["border_size"] == 0 else f"{h['border_size']}px solid {border_rgba}"
+    osd_border = f"1px solid {hex_to_rgba_css(c['border_inactive'], 0.65)}" if h["border_size"] == 0 else f"{h['border_size']}px solid {hex_to_rgba_css(c['border_active'], 0.65)}"
 
     swaync = f"""/* Auto-generated SwayNC theme: {theme['name']} */
 :root {{
@@ -882,19 +1044,19 @@ def generate_swaync_swayosd_css(theme: dict) -> tuple[str, str]:
     --noti-bg: {surf_rgb_csv};
     --noti-bg-alpha: {min(1.0, alpha + 0.08):.2f};
     --noti-bg-darker: {c['mantle']};
-    --noti-bg-hover: {c['surface']};
+    --noti-bg-hover: {hover_surface};
     --noti-bg-focus: {hex_to_rgba_css(c['accent1'], 0.20)};
     --text-color: {c['text']};
     --text-color-disabled: {c['subtext']};
     --bg-selected: {c['accent1']};
-    --border: {max(1, h['border_size'])}px solid {border_rgba};
+    --border: {cc_border};
     --border-radius: {rad}px;
 }}
 @define-color cc-bg {bg_rgba};
 @define-color noti-border-color {border_rgba};
 @define-color noti-bg {surf_rgba};
 @define-color noti-bg-darker {c['mantle']};
-@define-color noti-bg-hover {c['surface']};
+@define-color noti-bg-hover {hover_surface};
 @define-color text-color {c['text']};
 @define-color text-color-disabled {c['subtext']};
 @define-color bg-selected {c['accent1']};
@@ -904,7 +1066,7 @@ def generate_swaync_swayosd_css(theme: dict) -> tuple[str, str]:
 }}
 .control-center {{
     background: {bg_rgba};
-    border: {max(1, h['border_size'])}px solid {border_rgba};
+    border: {cc_border};
     border-radius: {rad}px;
     color: {c['text']};
     padding: 12px;
@@ -921,23 +1083,41 @@ def generate_swaync_swayosd_css(theme: dict) -> tuple[str, str]:
 }}
 .summary {{ color: {c['text']}; font-weight: 700; }}
 .body {{ color: {c['subtext']}; }}
-.time {{ color: {c['accent2']}; }}
-button {{
+.time {{ color: {c['subtext']}; }}
+button,
+.control-center button,
+.widget-title > button,
+.notification-action,
+.close-button {{
     background: {c['surface']};
     color: {c['text']};
     border-radius: {max(0, rad - 4)}px;
     border: 1px solid {c['border_inactive']};
 }}
-button:hover {{
-    background: {hex_to_rgba_css(c['accent1'], 0.25)};
-    color: {c['accent1']};
+button:hover,
+.control-center button:hover,
+.widget-title > button:hover,
+.notification-action:hover,
+.close-button:hover {{
+    background: {c['accent1']};
+    color: {ui['on_accent']};
+    border-color: {c['accent1']};
+}}
+.widget-dnd > switch {{
+    background: {c['surface']};
+    border: 1px solid {c['border_inactive']};
+    border-radius: {max(0, rad - 2)}px;
+}}
+.widget-dnd > switch:checked {{
+    background: {c['accent1']};
+    border-color: {c['accent1']};
 }}
 """
 
     swayosd = f"""/* Auto-generated SwayOSD theme: {theme['name']} */
 window#osd {{
     background: {bg_rgba};
-    border: {max(1, h['border_size'])}px solid {hex_to_rgba_css(c['border_active'], 0.65)};
+    border: {osd_border};
     border-radius: {rad * 2 if rad > 0 else 0}px;
 }}
 window#osd #container {{
@@ -949,16 +1129,22 @@ window#osd label {{
     font-family: "JetBrainsMono Nerd Font", sans-serif;
     font-weight: 700;
 }}
+window#osd progressbar trough,
 window#osd trough,
 window#osd segment {{
-    background: {c['surface']};
+    background: {trough_rgba};
     border-radius: {rad}px;
     min-height: 7px;
 }}
+window#osd progressbar progress,
 window#osd progress,
 window#osd segment.active {{
-    background: {c['accent1']};
+    background: {ui['accent_fill']};
     border-radius: {rad}px;
+}}
+window#osd progressbar:disabled progress,
+window#osd progress:disabled {{
+    background: {c['subtext']};
 }}
 """
     return swaync, swayosd
@@ -971,8 +1157,9 @@ def generate_foot_ini(theme: dict, mode: str) -> str:
     ansi = term["ansi"]
     fg = strip_hash(c["text"])
     bg = strip_hash(c["bg"])
-    cur_fg = bg
-    cur_bg = strip_hash(term.get("cursor", c["accent1"]))
+    cur_bg_hex = term.get("cursor", c["accent1"])
+    cur_bg = strip_hash(cur_bg_hex)
+    cur_fg = strip_hash(contrast_fg(cur_bg_hex, "#111113", "#ffffff"))
     sel_bg = strip_hash(term.get("selection_bg", c["surface"]))
     sel_fg = strip_hash(c["text"])
 
@@ -1029,15 +1216,19 @@ def broadcast_osc_to_open_terminals(theme: dict) -> None:
 
 def generate_hyprlock_conf(theme: dict, wallpaper: Path) -> str:
     c = theme["colors"]
+    ui = theme.get("_ui") or {
+        "accent_fg_bg": ensure_contrast(c["accent1"], c["bg"], 4.6),
+    }
     h = theme["hypr"]
     font = theme.get("waybar", {}).get("font", "JetBrainsMono Nerd Font")
+    lock_acc = ui["accent_fg_bg"]
     return f"""# Auto-generated Hyprlock variables ({theme['name']})
 $base = rgb({strip_hash(c['bg'])})
 $surface0 = rgb({strip_hash(c['surface'])})
 $text = rgb({strip_hash(c['text'])})
 $textAlpha = {strip_hash(c['text'])}
-$accent = rgb({strip_hash(c['accent1'])})
-$accentAlpha = {strip_hash(c['accent1'])}
+$accent = rgb({strip_hash(lock_acc)})
+$accentAlpha = {strip_hash(lock_acc)}
 $red = rgb({strip_hash(c['urgent'])})
 $yellow = rgb({strip_hash(c['warn'])})
 $font = {font}
@@ -1048,6 +1239,10 @@ $lock_rounding = {-1 if h['rounding'] > 0 else 0}
 
 def generate_lazygit_yml(theme: dict) -> str:
     c = theme["colors"]
+    ui = theme.get("_ui") or {
+        "accent_fg_bg": ensure_contrast(c["accent1"], c["bg"], 4.6),
+        "accent2_fg": ensure_contrast(c["accent2"], c["bg"], 4.6),
+    }
     h = theme["hypr"]
     sharp = (h.get("rounding", 10) == 0) or (h.get("rounding_power", 2.0) == 1.0)
     border_type = "single" if sharp else "rounded"
@@ -1059,15 +1254,15 @@ gui:
   border: "{border_type}"
   theme:
     activeBorderColor:
-      - "{c['accent1']}"
+      - "{ui['accent_fg_bg']}"
       - bold
     inactiveBorderColor:
       - "{c['border_inactive']}"
     searchingActiveBorderColor:
-      - "{c['accent2']}"
+      - "{ui['accent2_fg']}"
       - bold
     optionsTextColor:
-      - "{c['accent1']}"
+      - "{ui['accent_fg_bg']}"
     defaultFgColor:
       - "{c['text']}"
     selectedLineBgColor:
@@ -1075,11 +1270,11 @@ gui:
     cherryPickedCommitBgColor:
       - "{c['surface']}"
     cherryPickedCommitFgColor:
-      - "{c['accent1']}"
+      - "{ui['accent_fg_bg']}"
     unstagedChangesColor:
       - "{c['urgent']}"
     markedBaseCommitFgColor:
-      - "{c['accent2']}"
+      - "{ui['accent2_fg']}"
     markedBaseCommitBgColor:
       - "{c['surface']}"
 """
@@ -1088,6 +1283,10 @@ gui:
 def generate_nvim_lua(theme: dict, mode: str) -> str:
     nv = theme.get("nvim", {})
     c = theme["colors"]
+    ui = theme.get("_ui") or {
+        "accent_fg_bg": ensure_contrast(c["accent1"], c["bg"], 4.6),
+        "on_accent": contrast_fg(c["accent1"], "#111113", "#ffffff"),
+    }
     h = theme["hypr"]
     scheme = nv.get("colorscheme", "catppuccin-mocha")
     transparent = "true" if nv.get("transparent", False) else "false"
@@ -1096,7 +1295,8 @@ def generate_nvim_lua(theme: dict, mode: str) -> str:
     border_style = "single" if sharp else "rounded"
     border_mode = "none" if int(h.get("border_size", 1)) == 0 else "color"
     oled_safe = "true" if theme.get("_oled_bar_safe", False) else "false"
-    monochrome = "true" if theme["id"].startswith("swiss-monochrome") else "false"
+    is_mono = nv.get("monochrome", theme["id"].startswith("swiss-monochrome"))
+    monochrome = "true" if is_mono else "false"
     return f"""-- Auto-generated LazyVim theme state ({theme['name']})
 return {{
   id = "{theme['id']}",
@@ -1115,6 +1315,8 @@ return {{
     text = "{c['text']}",
     subtext = "{c['subtext']}",
     accent1 = "{c['accent1']}",
+    accent_fg = "{ui['accent_fg_bg']}",
+    on_accent = "{ui['on_accent']}",
     accent2 = "{c['accent2']}",
     border_active = "{c['border_active']}",
     border_inactive = "{c['border_inactive']}",
@@ -1141,14 +1343,15 @@ def ensure_wofi_style_link() -> None:
         wofi_dir.mkdir(parents=True, exist_ok=True)
         if user_wofi_css.is_symlink() and user_wofi_css.resolve() == wofi_css_path.resolve():
             return
-        if (
-            not user_wofi_css.exists()
-            or user_wofi_css.is_symlink()
-            or "@import" in user_wofi_css.read_text(encoding="utf-8", errors="ignore")
-        ):
-            if user_wofi_css.exists() or user_wofi_css.is_symlink():
-                user_wofi_css.unlink()
-            user_wofi_css.symlink_to(wofi_css_path)
+        if user_wofi_css.exists() and not user_wofi_css.is_symlink():
+            txt = user_wofi_css.read_text(encoding="utf-8", errors="ignore")
+            if "@import" not in txt and "Auto-generated Wofi theme" not in txt:
+                backup = wofi_dir / "style.css.bak"
+                if not backup.exists():
+                    shutil.copy2(user_wofi_css, backup)
+        if user_wofi_css.exists() or user_wofi_css.is_symlink():
+            user_wofi_css.unlink()
+        user_wofi_css.symlink_to(wofi_css_path)
     except Exception:
         pass
 
@@ -1160,7 +1363,7 @@ def apply_theme(theme_id: str, mode_override: str | None = None, reload_apps: bo
     theme = apply_user_overrides(raw_theme, parent["id"], overrides)
 
     CURRENT_DIR.mkdir(parents=True, exist_ok=True)
-    wallpaper = ensure_wallpaper(raw_theme)
+    wallpaper = ensure_wallpaper(theme)
 
     write_atomic(CURRENT_DIR / "hypr.lua", generate_hypr_lua(theme))
     wb_css, wb_jsonc = generate_waybar_files(theme, parent)
@@ -1362,6 +1565,7 @@ def cmd_new(new_id: str, base_id: str) -> None:
     base = load_theme_by_id(base_id)
     base.pop("_path", None)
     base.pop("adaptive", None)
+    base.pop("hidden", None)
     base["id"] = safe_id
     base["name"] = new_id.replace("-", " ").title()
     base["subtitle"] = f"Пользовательская тема (на базе {base_id})"
@@ -1398,7 +1602,7 @@ def main() -> None:
 
     sub.add_parser("overrides", help="Показать текущие настройки рамок и OLED-защиты")
 
-    p_border = sub.add_parser("border", help="Задать цвет/режим рамки для темы (default | none | #RRGGBB)")
+    p_border = sub.add_parser("border", aliases=["accent"], help="Задать акцент/режим рамки для темы (default | none | #RRGGBB)")
     p_border.add_argument("theme_id", help="ID темы или 'current'")
     p_border.add_argument("value", help="default | none | 0px | #RRGGBB")
     p_border.add_argument("--no-reload", action="store_true")
@@ -1435,10 +1639,11 @@ def main() -> None:
     elif cmd == "restore":
         st = get_current_state()
         if not (CURRENT_DIR / "hypr.lua").is_file():
-            apply_theme(st.get("id", DEFAULT_THEME_ID), reload_apps=True)
+            apply_theme(st.get("id", DEFAULT_THEME_ID), mode_override=st.get("mode"), reload_apps=True)
         else:
             parent = load_theme_by_id(st.get("id", DEFAULT_THEME_ID))
-            eff, _ = resolve_effective_theme(parent)
+            raw_eff, _ = resolve_effective_theme(parent, mode_override=st.get("mode"))
+            eff = apply_user_overrides(raw_eff, parent["id"])
             wall = ensure_wallpaper(eff)
             cur_theme = eff.get("cursor_theme", "catppuccin-mocha-dark-cursors")
             cur_size = str(eff.get("cursor_size", 24))
@@ -1463,25 +1668,36 @@ def main() -> None:
         cmd_new(args.new_id, args.base)
     elif cmd == "overrides":
         print(json.dumps(load_overrides(), ensure_ascii=False, indent=2))
-    elif cmd == "border":
-        cur_id = get_current_state().get("id", DEFAULT_THEME_ID)
+    elif cmd in ("border", "accent"):
+        st = get_current_state()
+        cur_id = st.get("id", DEFAULT_THEME_ID)
         tid = cur_id if args.theme_id == "current" else args.theme_id
         load_theme_by_id(tid)  # validate theme exists
         val = args.value.strip().lower()
         ov = load_overrides()
         ov.setdefault("themes", {})
+        t_entry = dict(ov["themes"].get(tid, {}))
         if val in ("default", "auto", "reset"):
-            ov["themes"].pop(tid, None)
+            t_entry.pop("border_mode", None)
+            t_entry.pop("border_color", None)
+            if t_entry:
+                ov["themes"][tid] = t_entry
+            else:
+                ov["themes"].pop(tid, None)
         elif val in ("none", "0", "0px", "off"):
-            ov["themes"][tid] = {"border_mode": "none", "border_color": ""}
+            t_entry["border_mode"] = "none"
+            t_entry["border_color"] = ""
+            ov["themes"][tid] = t_entry
         elif is_valid_hex_color(val):
-            ov["themes"][tid] = {"border_mode": "color", "border_color": "#" + strip_hash(val)}
+            t_entry["border_mode"] = "color"
+            t_entry["border_color"] = "#" + strip_hash(val)
+            ov["themes"][tid] = t_entry
         else:
             print(f"Ошибка: укажите default, none (0px) или HEX-цвет #RRGGBB (получено: {args.value})", file=sys.stderr)
             sys.exit(1)
         save_overrides(ov)
         if tid == cur_id:
-            apply_theme(cur_id, reload_apps=not args.no_reload)
+            apply_theme(cur_id, mode_override=st.get("mode"), reload_apps=not args.no_reload, sync_gtk=False)
     elif cmd == "oled":
         ov = load_overrides()
         ov.setdefault("global", {})
@@ -1492,15 +1708,17 @@ def main() -> None:
         if args.no_glow in ("on", "off"):
             ov["global"]["disable_shadow"] = args.no_glow == "on"
         save_overrides(ov)
-        cur_id = get_current_state().get("id", DEFAULT_THEME_ID)
-        apply_theme(cur_id, reload_apps=not args.no_reload)
+        st = get_current_state()
+        cur_id = st.get("id", DEFAULT_THEME_ID)
+        apply_theme(cur_id, mode_override=st.get("mode"), reload_apps=not args.no_reload, sync_gtk=False)
     elif cmd == "glow":
         ov = load_overrides()
         ov.setdefault("global", {})
         ov["global"]["disable_shadow"] = args.state == "off"
         save_overrides(ov)
-        cur_id = get_current_state().get("id", DEFAULT_THEME_ID)
-        apply_theme(cur_id, reload_apps=not args.no_reload)
+        st = get_current_state()
+        cur_id = st.get("id", DEFAULT_THEME_ID)
+        apply_theme(cur_id, mode_override=st.get("mode"), reload_apps=not args.no_reload, sync_gtk=False)
 
 
 if __name__ == "__main__":

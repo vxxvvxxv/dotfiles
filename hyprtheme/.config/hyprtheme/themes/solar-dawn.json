@@ -7,7 +7,7 @@
   "category_label": "Стекло & macOS",
   "name": "Rosé Pine Dawn (☀️ Дневной профиль)",
   "subtitle": "Тёплое молочно-пергаментное стекло без бликов днём",
-  "cursor_theme": "Bibata-Modern-Ice",
+  "cursor_theme": "Bibata-Modern-Classic",
   "cursor_size": 24,
   "wallpaper_style": "aura",
   "colors": {
@@ -15,19 +15,19 @@
     "mantle": "#f2e9e1",
     "surface": "#fffaf3",
     "text": "#575279",
-    "subtext": "#797593",
+    "subtext": "#615d7a",
     "accent1": "#286983",
-    "accent2": "#907aa9",
+    "accent2": "#6f578c",
     "border_active": "#286983",
     "border_inactive": "#dfdad9",
     "ok": "#286983",
-    "warn": "#ea9d34",
-    "urgent": "#b4637a"
+    "warn": "#995b05",
+    "urgent": "#9e4460"
   },
   "waybar": {
     "style": "islands",
     "font": "JetBrainsMono Nerd Font",
-    "alpha": 0.80,
+    "alpha": 0.8,
     "border_alpha": 0.28,
     "active_ws_style": "pill"
   },
@@ -38,7 +38,10 @@
     "gaps_out_laptop": 16,
     "border_size": 2,
     "resize_on_border": false,
-    "active_border_colors": ["rgba(286983ee)", "rgba(907aa9ee)"],
+    "active_border_colors": [
+      "rgba(286983ee)",
+      "rgba(907aa9ee)"
+    ],
     "active_border_angle": 45,
     "inactive_border_rgba": "rgba(9893a573)",
     "rounding": 14,
@@ -67,22 +70,79 @@
       "color_inactive": "rgba(57527914)"
     },
     "curves": {
-      "solarOrganic": [0.25, 1.0, 0.35, 1.0],
-      "silkSlide": [0.20, 0.95, 0.30, 1.0],
-      "softSettle": [0.40, 0.0, 0.20, 1.0],
-      "gentleExit": [0.35, 0.0, 0.65, 0.15]
+      "solarOrganic": [
+        0.25,
+        1.0,
+        0.35,
+        1.0
+      ],
+      "silkSlide": [
+        0.2,
+        0.95,
+        0.3,
+        1.0
+      ],
+      "softSettle": [
+        0.4,
+        0.0,
+        0.2,
+        1.0
+      ],
+      "gentleExit": [
+        0.35,
+        0.0,
+        0.65,
+        0.15
+      ]
     },
     "animations": {
-      "global": { "speed": 7.5, "bezier": "solarOrganic" },
-      "border": { "speed": 5.5, "bezier": "softSettle" },
-      "borderangle": { "enabled": false, "speed_desktop": 90, "speed_laptop": 25 },
-      "windows": { "speed": 4.4, "bezier": "solarOrganic", "style": "popin 86%" },
-      "windowsIn": { "speed": 4.2, "bezier": "silkSlide", "style": "popin 85%" },
-      "windowsOut": { "speed": 1.9, "bezier": "gentleExit", "style": "popin 90%" },
-      "fade": { "speed": 3.2, "bezier": "softSettle" },
-      "layersIn": { "speed": 3.6, "bezier": "silkSlide", "style": "fade" },
-      "layersOut": { "speed": 1.8, "bezier": "gentleExit", "style": "fade" },
-      "workspaces": { "speed": 4.0, "bezier": "silkSlide", "style": "slidefade 15%" }
+      "global": {
+        "speed": 7.5,
+        "bezier": "solarOrganic"
+      },
+      "border": {
+        "speed": 5.5,
+        "bezier": "softSettle"
+      },
+      "borderangle": {
+        "enabled": false,
+        "speed_desktop": 90,
+        "speed_laptop": 25
+      },
+      "windows": {
+        "speed": 4.4,
+        "bezier": "solarOrganic",
+        "style": "popin 86%"
+      },
+      "windowsIn": {
+        "speed": 4.2,
+        "bezier": "silkSlide",
+        "style": "popin 85%"
+      },
+      "windowsOut": {
+        "speed": 1.9,
+        "bezier": "gentleExit",
+        "style": "popin 90%"
+      },
+      "fade": {
+        "speed": 3.2,
+        "bezier": "softSettle"
+      },
+      "layersIn": {
+        "speed": 3.6,
+        "bezier": "silkSlide",
+        "style": "fade"
+      },
+      "layersOut": {
+        "speed": 1.8,
+        "bezier": "gentleExit",
+        "style": "fade"
+      },
+      "workspaces": {
+        "speed": 4.0,
+        "bezier": "silkSlide",
+        "style": "slidefade 15%"
+      }
     }
   },
   "terminal": {
@@ -90,8 +150,22 @@
     "cursor": "#286983",
     "selection_bg": "#dfdad9",
     "ansi": [
-      "#f2e9e1", "#b4637a", "#286983", "#ea9d34", "#56949f", "#907aa9", "#d7827e", "#575279",
-      "#9893a5", "#b4637a", "#286983", "#ea9d34", "#56949f", "#907aa9", "#d7827e", "#575279"
+      "#575279",
+      "#aa5e74",
+      "#286983",
+      "#9f6a23",
+      "#497d87",
+      "#816d98",
+      "#a56360",
+      "#575279",
+      "#777382",
+      "#aa5e74",
+      "#286983",
+      "#9f6a23",
+      "#497d87",
+      "#816d98",
+      "#a56360",
+      "#575279"
     ]
   },
   "nvim": {

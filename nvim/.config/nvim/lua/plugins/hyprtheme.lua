@@ -45,11 +45,40 @@ local function blend_hex(bg_hex, fg_hex, ratio)
   return string.format("#%02x%02x%02x", math.min(255, r), math.min(255, g), math.min(255, bl))
 end
 
+local function hex_lum(hex)
+  if type(hex) ~= "string" then
+    return 0.5
+  end
+  local h = hex:gsub("^#", "")
+  if #h ~= 6 then
+    return 0.5
+  end
+  local function lin(v)
+    local s = (tonumber(v, 16) or 128) / 255
+    return (s <= 0.04045) and (s / 12.92) or (((s + 0.055) / 1.055) ^ 2.4)
+  end
+  return 0.2126 * lin(h:sub(1, 2)) + 0.7152 * lin(h:sub(3, 4)) + 0.0722 * lin(h:sub(5, 6))
+end
+
+local function contrast_fg(bg_hex, dark_fg, light_fg)
+  local lb = hex_lum(bg_hex)
+  local ld = hex_lum(dark_fg or "#111113")
+  local ll = hex_lum(light_fg or "#ffffff")
+  local cd = (math.max(lb, ld) + 0.05) / (math.min(lb, ld) + 0.05)
+  local cl = (math.max(lb, ll) + 0.05) / (math.min(lb, ll) + 0.05)
+  return (cl >= cd) and (light_fg or "#ffffff") or (dark_fg or "#111113")
+end
+
 local function build_lualine_theme(spec)
   local c = spec.colors
   if not c then
     return "auto"
   end
+
+  local acc_fg = c.accent_fg or c.accent1
+  local on_acc = c.on_accent or contrast_fg(c.accent1, "#111113", "#ffffff")
+  local is_light = spec.background == "light"
+  local vis_accent = blend_hex(acc_fg, is_light and "#000000" or "#ffffff", 0.18)
 
   local is_oled_dark = (spec.oled_safe == true) and (spec.background ~= "light")
   if is_oled_dark then
@@ -59,15 +88,15 @@ local function build_lualine_theme(spec)
     local base_b = { fg = c.text, bg = blend_hex(main_bg, c.surface, 0.55) }
     local base_c = { fg = c.subtext, bg = main_bg }
     local ins_fg = spec.monochrome and c.accent2 or c.ok
-    local vis_fg = spec.monochrome and "#ff6a2b" or c.accent2
-    local cmd_fg = spec.monochrome and c.accent1 or c.warn
+    local vis_fg = spec.monochrome and vis_accent or c.accent2
+    local cmd_fg = spec.monochrome and acc_fg or c.warn
     return {
-      normal = { a = { fg = c.accent1, bg = pill_bg, gui = "bold" }, b = base_b, c = base_c },
+      normal = { a = { fg = acc_fg, bg = pill_bg, gui = "bold" }, b = base_b, c = base_c },
       insert = { a = { fg = ins_fg, bg = pill_bg, gui = "bold" }, b = base_b, c = base_c },
       visual = { a = { fg = vis_fg, bg = pill_bg, gui = "bold" }, b = base_b, c = base_c },
       replace = { a = { fg = c.urgent, bg = pill_bg, gui = "bold" }, b = base_b, c = base_c },
       command = { a = { fg = cmd_fg, bg = pill_bg, gui = "bold" }, b = base_b, c = base_c },
-      terminal = { a = { fg = c.accent1, bg = pill_bg, gui = "bold" }, b = base_b, c = base_c },
+      terminal = { a = { fg = acc_fg, bg = pill_bg, gui = "bold" }, b = base_b, c = base_c },
       inactive = {
         a = { fg = c.subtext, bg = main_bg },
         b = { fg = c.subtext, bg = main_bg },
@@ -80,15 +109,16 @@ local function build_lualine_theme(spec)
     return "auto"
   end
 
+  local vis_bg = blend_hex(c.accent1, is_light and "#000000" or "#ffffff", 0.14)
   local base_b = { fg = c.text, bg = c.surface }
   local base_c = { fg = c.subtext, bg = c.bg }
   return {
-    normal = { a = { fg = c.bg, bg = c.accent1, gui = "bold" }, b = base_b, c = base_c },
-    insert = { a = { fg = c.bg, bg = c.accent2, gui = "bold" }, b = base_b, c = base_c },
-    visual = { a = { fg = c.bg, bg = "#ff6a2b", gui = "bold" }, b = base_b, c = base_c },
-    replace = { a = { fg = c.bg, bg = c.urgent, gui = "bold" }, b = base_b, c = base_c },
-    command = { a = { fg = c.bg, bg = c.accent1, gui = "bold" }, b = base_b, c = base_c },
-    terminal = { a = { fg = c.bg, bg = c.accent1, gui = "bold" }, b = base_b, c = base_c },
+    normal = { a = { fg = on_acc, bg = c.accent1, gui = "bold" }, b = base_b, c = base_c },
+    insert = { a = { fg = contrast_fg(c.accent2, "#111113", "#ffffff"), bg = c.accent2, gui = "bold" }, b = base_b, c = base_c },
+    visual = { a = { fg = contrast_fg(vis_bg, "#111113", "#ffffff"), bg = vis_bg, gui = "bold" }, b = base_b, c = base_c },
+    replace = { a = { fg = contrast_fg(c.urgent, "#111113", "#ffffff"), bg = c.urgent, gui = "bold" }, b = base_b, c = base_c },
+    command = { a = { fg = on_acc, bg = c.accent1, gui = "bold" }, b = base_b, c = base_c },
+    terminal = { a = { fg = on_acc, bg = c.accent1, gui = "bold" }, b = base_b, c = base_c },
     inactive = {
       a = { fg = c.subtext, bg = c.bg },
       b = { fg = c.subtext, bg = c.bg },
@@ -106,54 +136,57 @@ end
 local function apply_hyprtheme_overrides(spec)
   local c = spec.colors
   local is_oled_dark = (spec.oled_safe == true) and (spec.background ~= "light")
+  local acc_fg = c and (c.accent_fg or c.accent1) or nil
+  local on_acc = c and (c.on_accent or contrast_fg(c.accent1, "#111113", "#ffffff")) or "#ffffff"
 
-  if spec.transparent then
-    set_hl_all({
-      "Normal",
-      "NormalNC",
-      "NormalFloat",
-      "SignColumn",
-      "FoldColumn",
-      "SnacksNormal",
-      "SnacksNormalNC",
-      "SnacksPicker",
-      "SnacksPickerList",
-      "SnacksPickerPreview",
-      "SnacksPickerInput",
-      "SnacksPickerBox",
-      "NeoTreeNormal",
-      "NeoTreeNormalNC",
-    }, { bg = "NONE" })
-  elseif c then
+  if c then
     local cur_norm = vim.api.nvim_get_hl(0, { name = "Normal", link = false }) or {}
     local main_bg = (spec.bg_override and spec.bg_override ~= "") and spec.bg_override
       or (cur_norm.bg and string.format("#%06x", cur_norm.bg))
       or c.bg
-    local float_bg = (c.mantle and c.mantle ~= "#000000") and c.mantle or main_bg
-    local title_fg = (spec.background == "light") and "#ffffff" or main_bg
+    local float_bg = spec.transparent and "NONE" or ((c.mantle and c.mantle ~= "#000000") and c.mantle or main_bg)
     local eff_border = (spec.border_mode == "none") and c.border_inactive or (c.border_active or c.border_inactive)
 
-    if spec.bg_override and spec.bg_override ~= "" then
-      for _, grp in ipairs({ "Normal", "NormalNC", "SignColumn", "FoldColumn", "EndOfBuffer" }) do
-        local cur = vim.api.nvim_get_hl(0, { name = grp, link = false }) or {}
-        cur.bg = main_bg
-        pcall(vim.api.nvim_set_hl, 0, grp, cur)
+    if spec.transparent then
+      set_hl_all({
+        "Normal",
+        "NormalNC",
+        "NormalFloat",
+        "SignColumn",
+        "FoldColumn",
+        "SnacksNormal",
+        "SnacksNormalNC",
+        "SnacksPicker",
+        "SnacksPickerList",
+        "SnacksPickerPreview",
+        "SnacksPickerInput",
+        "SnacksPickerBox",
+        "NeoTreeNormal",
+        "NeoTreeNormalNC",
+      }, { bg = "NONE" })
+    else
+      if spec.bg_override and spec.bg_override ~= "" then
+        for _, grp in ipairs({ "Normal", "NormalNC", "SignColumn", "FoldColumn", "EndOfBuffer" }) do
+          local cur = vim.api.nvim_get_hl(0, { name = grp, link = false }) or {}
+          cur.bg = main_bg
+          pcall(vim.api.nvim_set_hl, 0, grp, cur)
+        end
       end
-    end
 
-    -- Unified Explorer (Snacks.explorer / Neo-tree), Picker, Terminal & Floating window surfaces
-    set_hl_all({
-      "NormalFloat",
-      "SnacksNormal",
-      "SnacksNormalNC",
-      "SnacksPicker",
-      "SnacksPickerList",
-      "SnacksPickerPreview",
-      "SnacksPickerInput",
-      "SnacksPickerBox",
-      "NeoTreeNormal",
-      "NeoTreeNormalNC",
-    }, { fg = c.text, bg = float_bg })
+      -- Unified Explorer (Snacks.explorer / Neo-tree), Picker, Terminal & Floating window surfaces
+      set_hl_all({
+        "NormalFloat",
+        "SnacksNormal",
+        "SnacksNormalNC",
+        "SnacksPicker",
+        "SnacksPickerList",
+        "SnacksPickerPreview",
+        "SnacksPickerInput",
+        "SnacksPickerBox",
+        "NeoTreeNormal",
+        "NeoTreeNormalNC",
+      }, { fg = c.text, bg = float_bg })
+    end
 
     set_hl_all({
       "FloatBorder",
@@ -163,15 +196,15 @@ local function apply_hyprtheme_overrides(spec)
       "NeoTreeFloatBorder",
     }, { fg = c.border_inactive, bg = float_bg })
 
-    -- Explorer search box & Picker outer box follow user's chosen border color (e.g. OLED Graphite #3f3f46)
+    -- Explorer search box & Picker outer box follow user's chosen accent/border color
     set_hl_all({
       "SnacksPickerInputBorder",
       "SnacksPickerBoxBorder",
     }, { fg = eff_border, bg = float_bg })
 
     -- Title badge ("Explorer", picker titles): dark surface + accent text in OLED-safe mode, solid pill otherwise
-    local title_hl = is_oled_dark and { fg = c.accent1, bg = c.surface, bold = true }
-      or { fg = title_fg, bg = c.accent1, bold = true }
+    local title_hl = is_oled_dark and { fg = acc_fg, bg = c.surface, bold = true }
+      or { fg = on_acc, bg = c.accent1, bold = true }
     set_hl_all({
       "FloatTitle",
       "SnacksTitle",
@@ -183,12 +216,14 @@ local function apply_hyprtheme_overrides(spec)
     }, title_hl)
 
     local sep_col = is_oled_dark and blend_hex(main_bg, c.border_inactive, 0.65) or c.border_inactive
-    set_hl_all({ "WinSeparator", "VertSplit", "NeoTreeWinSeparator" }, { fg = sep_col, bg = main_bg })
+    set_hl_all({ "WinSeparator", "VertSplit", "NeoTreeWinSeparator" }, { fg = sep_col, bg = spec.transparent and "NONE" or main_bg })
     set_hl_all({ "SnacksPickerListCursorLine", "SnacksPickerPreviewCursorLine", "CursorLine" }, { bg = c.surface })
     pcall(vim.api.nvim_set_hl, 0, "Visual", { bg = c.surface })
 
     -- Indent guide lines & active vertical scope line (OLED-safe dimmed scope so static column doesn't burn in)
-    local passive_indent = spec.monochrome and "#18181d" or blend_hex(main_bg, c.border_inactive, 0.55)
+    local passive_indent = spec.monochrome
+        and (spec.background == "light" and "#e4e4e7" or "#18181d")
+      or blend_hex(main_bg, c.border_inactive, 0.55)
     set_hl_all({ "SnacksPickerTree", "SnacksIndent", "IblIndent" }, { fg = passive_indent })
 
     local scope_col
@@ -196,10 +231,10 @@ local function apply_hyprtheme_overrides(spec)
       if spec.border_mode ~= "none" and c.border_active and c.border_active:lower() ~= c.accent1:lower() then
         scope_col = blend_hex(c.border_active, c.text, 0.16)
       else
-        scope_col = blend_hex(main_bg, c.accent1, 0.42)
+        scope_col = blend_hex(main_bg, acc_fg, 0.42)
       end
     else
-      scope_col = (spec.border_mode ~= "none" and c.border_active) or c.accent1
+      scope_col = (spec.border_mode ~= "none" and acc_fg) or acc_fg
     end
     set_hl_all({
       "SnacksIndentScope",
@@ -211,11 +246,11 @@ local function apply_hyprtheme_overrides(spec)
       pcall(vim.api.nvim_set_hl, 0, "SnacksIndent" .. i, { fg = passive_indent })
     end
 
-    set_hl_all({ "SnacksPickerMatch", "SnacksPickerPrompt", "SnacksPickerSelected" }, { fg = c.accent1, bold = true })
-    pcall(vim.api.nvim_set_hl, 0, "MatchParen", { fg = c.accent1, bg = c.surface, bold = true })
+    set_hl_all({ "SnacksPickerMatch", "SnacksPickerPrompt", "SnacksPickerSelected" }, { fg = acc_fg, bold = true })
+    pcall(vim.api.nvim_set_hl, 0, "MatchParen", { fg = acc_fg, bg = c.surface, bold = true })
   end
 
-  -- Swiss Brutalist Monochrome (Nothing OS / Teenage Engineering): crisp zinc + orange code highlights
+  -- Swiss Brutalist Monochrome (Nothing OS / Teenage Engineering): crisp zinc + accent code highlights
   if spec.monochrome and c then
     local is_light_mono = spec.background == "light"
     local ink_strong = is_light_mono and "#111113" or "#fafafa"
@@ -223,8 +258,8 @@ local function apply_hyprtheme_overrides(spec)
     local ink_mid = is_light_mono and "#27272a" or "#d4d4d8"
     local ink_str = is_light_mono and "#52525b" or "#a1a1aa"
     local ink_muted = is_light_mono and "#71717a" or "#71717a"
-    local ink_comment = is_light_mono and "#a1a1aa" or "#52525b"
-    local orange_const = is_light_mono and "#c23b00" or "#ff6a2b"
+    local ink_comment = is_light_mono and "#63636e" or "#71717a"
+    local accent_const = blend_hex(acc_fg, is_light_mono and "#000000" or "#ffffff", 0.16)
 
     set_hl_all({ "Directory", "SnacksPickerDirectory" }, { fg = ink_main, bold = true })
     set_hl_all({ "SnacksPickerDir", "SnacksPickerPathHidden", "SnacksPickerTotals", "NonText" }, { fg = ink_muted })
@@ -236,10 +271,10 @@ local function apply_hyprtheme_overrides(spec)
       "SnacksDashboardSpecial",
       "Title",
       "CursorLineNr",
-    }, { fg = c.accent1, bold = true })
+    }, { fg = acc_fg, bold = true })
     set_hl_all({ "SnacksDashboardDesc", "SnacksDashboardFooter" }, { fg = c.text })
 
-    -- Treesitter & Vim syntax groups in Swiss Brutalist Monochrome + International Orange (moving code tokens)
+    -- Treesitter & Vim syntax groups in Swiss Brutalist Monochrome + dynamic theme accent
     set_hl_all({
       "Keyword",
       "Conditional",
@@ -257,7 +292,7 @@ local function apply_hyprtheme_overrides(spec)
       "@keyword.repeat",
       "@operator",
       "@punctuation.special",
-    }, { fg = c.accent1, bold = true })
+    }, { fg = acc_fg, bold = true })
 
     set_hl_all({
       "Function",
@@ -299,18 +334,18 @@ local function apply_hyprtheme_overrides(spec)
       "@number",
       "@boolean",
       "@string.escape",
-    }, { fg = orange_const })
+    }, { fg = accent_const })
 
     set_hl_all({ "Comment", "@comment" }, { fg = ink_comment, italic = true })
     set_hl_all({ "LineNr" }, { fg = ink_comment })
     set_hl_all({ "Delimiter", "@punctuation.bracket", "@punctuation.delimiter" }, { fg = ink_muted })
 
-    -- Re-assert OLED-safe scope line after Special is set to accent1 (SnacksIndentScope links to Special by default)
+    -- Re-assert OLED-safe scope line after Special is set to acc_fg (SnacksIndentScope links to Special by default)
     if is_oled_dark then
       local main_bg = (spec.bg_override and spec.bg_override ~= "") and spec.bg_override or c.bg
       local scope_col = (spec.border_mode ~= "none" and c.border_active and c.border_active:lower() ~= c.accent1:lower())
           and blend_hex(c.border_active, c.text, 0.16)
-        or blend_hex(main_bg, c.accent1, 0.42)
+        or blend_hex(main_bg, acc_fg, 0.42)
       set_hl_all({ "SnacksIndentScope", "SnacksIndentChunk", "IblScope", "MiniIndentscopeSymbol" }, { fg = scope_col })
     end
   end
@@ -398,6 +433,7 @@ local function get_state_sig(spec)
     tostring(spec.background),
     tostring(spec.oled_safe),
     tostring(spec.border_mode),
+    tostring(spec.colors and spec.colors.accent1),
     tostring(spec.colors and spec.colors.border_active),
     mtime,
   }, "|")
