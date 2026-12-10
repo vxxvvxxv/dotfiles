@@ -37,6 +37,37 @@ USER_WALL_DIR = HOME / "Pictures" / "Wallpapers"
 DEFAULT_THEME_ID = "catppuccin-mocha"
 
 
+def ensure_hypr_env() -> None:
+    """Auto-discover live Hyprland/Wayland env when invoked from background services (e.g. darkman, systemd)."""
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    os.environ.setdefault("XDG_RUNTIME_DIR", runtime_dir)
+
+    cur_sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
+    hypr_root = Path(runtime_dir) / "hypr"
+    if (not cur_sig or not (hypr_root / cur_sig / ".socket.sock").exists()) and hypr_root.is_dir():
+        cands = []
+        for d in hypr_root.iterdir():
+            sock = d / ".socket.sock"
+            if d.is_dir() and sock.exists():
+                try:
+                    cands.append((sock.stat().st_mtime, d.name))
+                except OSError:
+                    pass
+        if cands:
+            cands.sort(reverse=True)
+            os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = cands[0][1]
+
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        rpath = Path(runtime_dir)
+        if rpath.is_dir():
+            socks = sorted(
+                p.name for p in rpath.glob("wayland-*")
+                if not p.name.endswith(".lock")
+            )
+            if socks:
+                os.environ["WAYLAND_DISPLAY"] = socks[0]
+
+
 def is_valid_hex_color(val: str) -> bool:
     s = strip_hash(val.strip())
     return len(s) == 6 and all(ch in "0123456789abcdef" for ch in s)
@@ -49,6 +80,8 @@ def load_overrides() -> dict:
             "oled_bar_safe": False,
             "disable_shadow": False,
             "wallpaper": "",
+            "wallpaper_light": "",
+            "wallpaper_dark": "",
         },
         "themes": {},
     }
@@ -143,9 +176,20 @@ def apply_user_overrides(theme: dict, parent_id: str, overrides: dict | None = N
 
     themes_ov = ov.get("themes", {})
     tov = themes_ov.get(parent_id) or themes_ov.get(t["id"]) or {}
+    mode_key = "wallpaper_light" if bool(t.get("is_light", False)) else "wallpaper_dark"
 
-    # Custom wallpaper precedence: per-theme override -> global override -> theme JSON -> procedural
-    for cand_wall in (tov.get("wallpaper", ""), g.get("wallpaper", "")):
+    # Custom wallpaper precedence:
+    # 1) per-theme mode-specific (wallpaper_light / wallpaper_dark)
+    # 2) per-theme both-modes fallback (wallpaper)
+    # 3) global mode-specific (wallpaper_light / wallpaper_dark)
+    # 4) global both-modes fallback (wallpaper)
+    # 5) theme JSON / procedural light-or-dark wallpaper
+    for cand_wall in (
+        tov.get(mode_key, ""),
+        tov.get("wallpaper", ""),
+        g.get(mode_key, ""),
+        g.get("wallpaper", ""),
+    ):
         cw = str(cand_wall or "").strip()
         if cw:
             cp = Path(os.path.expanduser(cw))
@@ -1705,6 +1749,12 @@ def main() -> None:
     p_wall = sub.add_parser("wallpaper", help="Задать или сбросить обои (current | global | <theme_id> | status)")
     p_wall.add_argument("target", nargs="?", default="status", help="current | global | <theme_id> | status")
     p_wall.add_argument("value", nargs="?", default="", help="Путь к изображению или reset/default")
+    p_wall.add_argument(
+        "--mode",
+        choices=["auto", "light", "dark", "both", "all"],
+        default="auto",
+        help="Для какого режима: light (☀️), dark (🌙), both (оба), auto (текущий режим для установки / all для reset)",
+    )
     p_wall.add_argument("--no-reload", action="store_true")
 
     p_new = sub.add_parser("new", help="Создать новую тему на базе существующей")
@@ -1730,6 +1780,7 @@ def main() -> None:
 
     args = parser.parse_args()
     cmd = args.cmd or "gui"
+    ensure_hypr_env()
 
     if cmd == "list":
         cur_id = get_current_state().get("id")
@@ -1779,16 +1830,24 @@ def main() -> None:
     elif cmd == "wallpaper":
         st = get_current_state()
         cur_id = st.get("id", DEFAULT_THEME_ID)
+        cur_mode = st.get("mode", "dark")
         target = args.target.strip()
         if target == "status" or not args.value:
             ov = load_overrides()
+            g_ov = ov.get("global", {})
+            t_ov = ov.get("themes", {}).get(cur_id, {})
             print(
                 json.dumps(
                     {
                         "active_theme": cur_id,
+                        "mode": cur_mode,
                         "current_wallpaper": st.get("wallpaper", ""),
-                        "global_wallpaper": ov.get("global", {}).get("wallpaper", ""),
-                        "theme_wallpaper": ov.get("themes", {}).get(cur_id, {}).get("wallpaper", ""),
+                        "global_wallpaper": g_ov.get("wallpaper", ""),
+                        "global_wallpaper_light": g_ov.get("wallpaper_light", ""),
+                        "global_wallpaper_dark": g_ov.get("wallpaper_dark", ""),
+                        "theme_wallpaper": t_ov.get("wallpaper", ""),
+                        "theme_wallpaper_light": t_ov.get("wallpaper_light", ""),
+                        "theme_wallpaper_dark": t_ov.get("wallpaper_dark", ""),
                     },
                     ensure_ascii=False,
                     indent=2,
@@ -1801,6 +1860,11 @@ def main() -> None:
         ov.setdefault("global", {})
         ov.setdefault("themes", {})
         is_reset = val.lower() in ("reset", "default", "auto", "none", "clear")
+        req_mode = args.mode
+        if req_mode == "auto":
+            eff_mode = "all" if is_reset else cur_mode
+        else:
+            eff_mode = req_mode
 
         resolved_path = ""
         if not is_reset:
@@ -1810,30 +1874,58 @@ def main() -> None:
                 sys.exit(1)
             resolved_path = str(p)
 
+        def mutate_wall_slot(bucket: dict, clear_empty_keys: bool = False) -> None:
+            if is_reset:
+                if eff_mode in ("all", "both"):
+                    for k in ("wallpaper", "wallpaper_light", "wallpaper_dark"):
+                        if clear_empty_keys:
+                            bucket.pop(k, None)
+                        else:
+                            bucket[k] = ""
+                else:
+                    k = f"wallpaper_{eff_mode}"
+                    if clear_empty_keys:
+                        bucket.pop(k, None)
+                        bucket.pop("wallpaper", None)
+                    else:
+                        bucket[k] = ""
+                        bucket["wallpaper"] = ""
+            else:
+                if eff_mode in ("both", "all"):
+                    bucket["wallpaper"] = resolved_path
+                    if clear_empty_keys:
+                        bucket.pop("wallpaper_light", None)
+                        bucket.pop("wallpaper_dark", None)
+                    else:
+                        bucket["wallpaper_light"] = ""
+                        bucket["wallpaper_dark"] = ""
+                else:
+                    bucket[f"wallpaper_{eff_mode}"] = resolved_path
+
+        affects_live = (eff_mode in ("both", "all")) or (eff_mode == cur_mode)
         if target == "global":
-            ov["global"]["wallpaper"] = "" if is_reset else resolved_path
+            mutate_wall_slot(ov["global"], clear_empty_keys=False)
             save_overrides(ov)
-            wall = apply_wallpaper_only(cur_id, mode_override=st.get("mode"), reload_apps=not args.no_reload)
-            print(f"Глобальные обои: {'сброшены' if is_reset else wall}")
+            if affects_live:
+                wall = apply_wallpaper_only(cur_id, mode_override=cur_mode, reload_apps=not args.no_reload)
+                print(f"Глобальные обои ({eff_mode}): {'сброшены → ' + str(wall) if is_reset else wall}")
+            else:
+                print(f"Глобальные обои ({eff_mode}): {'сброшены' if is_reset else resolved_path} (сохранено)")
         else:
             tid = cur_id if target == "current" else target
             load_theme_by_id(tid)
             t_entry = dict(ov["themes"].get(tid, {}))
-            if is_reset:
-                t_entry.pop("wallpaper", None)
-                if t_entry:
-                    ov["themes"][tid] = t_entry
-                else:
-                    ov["themes"].pop(tid, None)
-            else:
-                t_entry["wallpaper"] = resolved_path
+            mutate_wall_slot(t_entry, clear_empty_keys=True)
+            if t_entry:
                 ov["themes"][tid] = t_entry
-            save_overrides(ov)
-            if tid == cur_id:
-                wall = apply_wallpaper_only(cur_id, mode_override=st.get("mode"), reload_apps=not args.no_reload)
-                print(f"Обои для темы {tid}: {wall}")
             else:
-                print(f"Обои для темы {tid}: {'сброшены' if is_reset else resolved_path} (сохранено)")
+                ov["themes"].pop(tid, None)
+            save_overrides(ov)
+            if tid == cur_id and affects_live:
+                wall = apply_wallpaper_only(cur_id, mode_override=cur_mode, reload_apps=not args.no_reload)
+                print(f"Обои для темы {tid} ({eff_mode}): {wall}")
+            else:
+                print(f"Обои для темы {tid} ({eff_mode}): {'сброшены' if is_reset else resolved_path} (сохранено)")
     elif cmd == "new":
         cmd_new(args.new_id, args.base)
     elif cmd == "overrides":

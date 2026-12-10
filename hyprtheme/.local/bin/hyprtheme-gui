@@ -229,6 +229,8 @@ def read_overrides() -> dict:
             "oled_bar_safe": False,
             "disable_shadow": False,
             "wallpaper": "",
+            "wallpaper_light": "",
+            "wallpaper_dark": "",
         },
         "themes": {},
     }
@@ -571,6 +573,8 @@ class WallpapersTab(Gtk.Box):
         self.loaded_once = False
         self.active_mood = "toplist"
         self.scope = "current"  # "current" | "global"
+        cur_mode = read_state().get("mode", "dark")
+        self.wall_mode = cur_mode if cur_mode in ("light", "dark") else "dark"
         self.page = 1
         self.last_page = 1
         self.random_seed = ""
@@ -631,27 +635,52 @@ class WallpapersTab(Gtk.Box):
             mood_flow.append(mb)
         toolbar.append(mood_flow)
 
-        # Row 3: Scope & local/reset controls banner
-        ctrl_banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        # Row 3: Scope, Light/Dark mode & local/reset controls banner
+        ctrl_banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         ctrl_banner.add_css_class("oled-banner")
-
-        scope_lbl = Gtk.Label(label="Применять:", xalign=0.0)
-        scope_lbl.add_css_class("caption-heading")
-        ctrl_banner.append(scope_lbl)
 
         scope_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         scope_box.add_css_class("linked")
-        self.scope_theme_btn = Gtk.ToggleButton(label="Только к теме")
+        self.scope_theme_btn = Gtk.ToggleButton(label="К теме")
         self.scope_theme_btn.add_css_class("border-chip")
+        self.scope_theme_btn.set_tooltip_text("Сохранить обои только для активной темы")
         self.scope_theme_btn.set_active(True)
         self.scope_theme_btn.connect("toggled", self._on_scope_toggled, "current")
-        self.scope_global_btn = Gtk.ToggleButton(label="Ко всем темам")
+        self.scope_global_btn = Gtk.ToggleButton(label="Ко всем")
         self.scope_global_btn.add_css_class("border-chip")
+        self.scope_global_btn.set_tooltip_text("Сохранить обои глобально для всех тем")
         self.scope_global_btn.set_group(self.scope_theme_btn)
         self.scope_global_btn.connect("toggled", self._on_scope_toggled, "global")
         scope_box.append(self.scope_theme_btn)
         scope_box.append(self.scope_global_btn)
         ctrl_banner.append(scope_box)
+
+        mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        mode_box.add_css_class("linked")
+        self.mode_light_btn = Gtk.ToggleButton(label="☀️ День")
+        self.mode_light_btn.add_css_class("border-chip")
+        self.mode_light_btn.set_tooltip_text("Обои для светлого (дневного) режима")
+        self.mode_dark_btn = Gtk.ToggleButton(label="🌙 Ночь")
+        self.mode_dark_btn.add_css_class("border-chip")
+        self.mode_dark_btn.set_tooltip_text("Обои для тёмного (ночного) режима")
+        self.mode_dark_btn.set_group(self.mode_light_btn)
+        self.mode_both_btn = Gtk.ToggleButton(label="Оба")
+        self.mode_both_btn.add_css_class("border-chip")
+        self.mode_both_btn.set_tooltip_text("Одинаковые обои и днём, и ночью")
+        self.mode_both_btn.set_group(self.mode_light_btn)
+
+        if self.wall_mode == "light":
+            self.mode_light_btn.set_active(True)
+        else:
+            self.mode_dark_btn.set_active(True)
+
+        self.mode_light_btn.connect("toggled", self._on_wall_mode_toggled, "light")
+        self.mode_dark_btn.connect("toggled", self._on_wall_mode_toggled, "dark")
+        self.mode_both_btn.connect("toggled", self._on_wall_mode_toggled, "both")
+        mode_box.append(self.mode_light_btn)
+        mode_box.append(self.mode_dark_btn)
+        mode_box.append(self.mode_both_btn)
+        ctrl_banner.append(mode_box)
 
         self.cur_wall_lbl = Gtk.Label(label="", xalign=0.0)
         self.cur_wall_lbl.add_css_class("caption")
@@ -673,9 +702,9 @@ class WallpapersTab(Gtk.Box):
         dir_btn.connect("clicked", self._on_open_wall_dir)
         ctrl_banner.append(dir_btn)
 
-        reset_btn = Gtk.Button(label="↺ Процедурные")
+        reset_btn = Gtk.Button(label="↺ Сброс")
         reset_btn.add_css_class("border-chip")
-        reset_btn.set_tooltip_text("Сбросить кастомные обои и вернуть встроенные обои темы")
+        reset_btn.set_tooltip_text("Сбросить кастомные обои для выбранного режима и вернуть процедурные обои темы")
         reset_btn.connect("clicked", self._on_reset_wallpaper)
         ctrl_banner.append(reset_btn)
 
@@ -745,25 +774,53 @@ class WallpapersTab(Gtk.Box):
                 return t["colors"]["accent1"]
         return "#89b4fa"
 
+    def _configured_wallpaper_for_view(self) -> str:
+        ov = self.win.overrides
+        g_ov = ov.get("global", {})
+        t_ov = ov.get("themes", {}).get(self.win.active_id, {})
+        bucket = g_ov if self.scope == "global" else t_ov
+        if self.wall_mode == "both":
+            return str(bucket.get("wallpaper", "") or "")
+        return str(bucket.get(f"wallpaper_{self.wall_mode}", "") or bucket.get("wallpaper", "") or "")
+
     def refresh_theme_context(self) -> None:
         acc = self._effective_accent_hex()
         wh_col = snap_to_wallhaven_color(acc)
         self.color_match_btn.set_tooltip_text(
             f"Подбирать фото в тон активной темы (акцент {acc} → палитра Wallhaven #{wh_col})"
         )
-        st = read_state()
-        cur_w = st.get("wallpaper", "")
-        if cur_w:
-            name = Path(cur_w).name
-            is_proc = str(Path(cur_w).parent).endswith("/wallpapers") and ".cache/hyprtheme" in cur_w
-            prefix = "Процедурные" if is_proc else "Активны"
-            self.cur_wall_lbl.set_text(f"{prefix}: {name}")
+        mode_tag = {"light": "☀️ День", "dark": "🌙 Ночь", "both": "Оба"}.get(self.wall_mode, self.wall_mode)
+        cfg_w = self._configured_wallpaper_for_view()
+        if cfg_w:
+            self.cur_wall_lbl.set_text(f"{mode_tag}: {Path(cfg_w).name}")
         else:
-            self.cur_wall_lbl.set_text("")
+            st = read_state()
+            cur_w = st.get("wallpaper", "")
+            if self.scope == "current" and self.wall_mode == st.get("mode") and cur_w:
+                is_proc = ".cache/hyprtheme" in cur_w
+                self.cur_wall_lbl.set_text(f"{mode_tag}: {'процедурные' if is_proc else Path(cur_w).name}")
+            else:
+                self.cur_wall_lbl.set_text(f"{mode_tag}: процедурные по умолчанию")
 
     def _on_scope_toggled(self, btn: Gtk.ToggleButton, scope: str) -> None:
         if btn.get_active():
             self.scope = scope
+            self.refresh_theme_context()
+            self._rerender_active_badges()
+
+    def _on_wall_mode_toggled(self, btn: Gtk.ToggleButton, wmode: str) -> None:
+        if btn.get_active():
+            self.wall_mode = wmode
+            self.refresh_theme_context()
+            self._rerender_active_badges()
+
+    def _rerender_active_badges(self) -> None:
+        if not self.items:
+            return
+        target_wall = self._configured_wallpaper_for_view() or read_state().get("wallpaper", "")
+        self._clear_grid()
+        for item in self.items:
+            self.flow.append(self._build_wall_card(item, target_wall, self.req_gen))
 
     def _on_mood_toggled(self, btn: Gtk.ToggleButton, mid: str) -> None:
         if not btn.get_active():
@@ -878,7 +935,7 @@ class WallpapersTab(Gtk.Box):
             self.win.status_label.set_text("Обои не найдены по текущему фильтру")
             return False
 
-        cur_wall = read_state().get("wallpaper", "")
+        cur_wall = self._configured_wallpaper_for_view() or read_state().get("wallpaper", "")
         self.items.extend(fetched)
         for item in fetched:
             self.flow.append(self._build_wall_card(item, cur_wall, gen))
@@ -963,9 +1020,13 @@ class WallpapersTab(Gtk.Box):
 
     def _on_wallpaper_clicked(self, _btn: Gtk.Button, item: dict) -> None:
         scope = self.scope
+        wmode = self.wall_mode
+        mode_ru = {"light": "☀️ день", "dark": "🌙 ночь", "both": "оба режима"}.get(wmode, wmode)
         scope_ru = "для всех тем" if scope == "global" else f"для темы {self.win.active_id}"
         self.win.status_label.set_text(
-            f"Применение обоев {item['title']}..." if item["source"] == "local" else f"Загрузка 4K обоев {item['title']}..."
+            f"Применение обоев {item['title']} ({mode_ru})..."
+            if item["source"] == "local"
+            else f"Загрузка 4K обоев {item['title']} ({mode_ru})..."
         )
 
         def worker() -> None:
@@ -976,13 +1037,13 @@ class WallpapersTab(Gtk.Box):
                     dest = USER_WALL_DIR / item["save_name"]
                     img_path = download_file_atomic(item["full_url"], dest, timeout=40.0)
                 res = subprocess.run(
-                    [str(HYPRTHEME_BIN), "wallpaper", scope, str(img_path)],
+                    [str(HYPRTHEME_BIN), "wallpaper", scope, str(img_path), "--mode", wmode],
                     text=True,
                     capture_output=True,
                     check=False,
                 )
                 if res.returncode == 0:
-                    msg = f"Обои установлены {scope_ru}: {img_path.name}"
+                    msg = f"Обои ({mode_ru}) {scope_ru}: {img_path.name}"
                 else:
                     msg = res.stderr.strip() or "Ошибка установки обоев"
                 GLib.idle_add(self._after_wallpaper_changed, msg)
@@ -1014,11 +1075,13 @@ class WallpapersTab(Gtk.Box):
             if not path:
                 return
             scope = self.scope
-            self.win.status_label.set_text(f"Установка обоев {Path(path).name}...")
+            wmode = self.wall_mode
+            mode_ru = {"light": "☀️ день", "dark": "🌙 ночь", "both": "оба режима"}.get(wmode, wmode)
+            self.win.status_label.set_text(f"Установка обоев {Path(path).name} ({mode_ru})...")
 
             def worker() -> None:
-                subprocess.run([str(HYPRTHEME_BIN), "wallpaper", scope, path], check=False)
-                GLib.idle_add(self._after_wallpaper_changed, f"Обои установлены: {Path(path).name}")
+                subprocess.run([str(HYPRTHEME_BIN), "wallpaper", scope, path, "--mode", wmode], check=False)
+                GLib.idle_add(self._after_wallpaper_changed, f"Обои ({mode_ru}) установлены: {Path(path).name}")
 
             threading.Thread(target=worker, daemon=True).start()
 
@@ -1030,11 +1093,13 @@ class WallpapersTab(Gtk.Box):
 
     def _on_reset_wallpaper(self, _btn: Gtk.Button) -> None:
         scope = self.scope
-        self.win.status_label.set_text("Возврат процедурных обоев темы...")
+        wmode = self.wall_mode
+        mode_ru = {"light": "☀️ дня", "dark": "🌙 ночи", "both": "обоих режимов"}.get(wmode, wmode)
+        self.win.status_label.set_text(f"Сброс обоев ({mode_ru}) на процедурные...")
 
         def worker() -> None:
-            subprocess.run([str(HYPRTHEME_BIN), "wallpaper", scope, "reset"], check=False)
-            GLib.idle_add(self._after_wallpaper_changed, "Возвращены встроенные процедурные обои темы")
+            subprocess.run([str(HYPRTHEME_BIN), "wallpaper", scope, "reset", "--mode", wmode], check=False)
+            GLib.idle_add(self._after_wallpaper_changed, f"Возвращены процедурные обои темы для {mode_ru}")
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1043,13 +1108,10 @@ class WallpapersTab(Gtk.Box):
         self.refresh_theme_context()
         self.win.status_label.set_text(msg)
         # Re-render cards if viewing local collection or active badges changed
-        cur_wall = read_state().get("wallpaper", "")
         if self.active_mood == "local" and not self.search_entry.get_text().strip():
             self.load_feed(reset=True)
         else:
-            self._clear_grid()
-            for item in self.items:
-                self.flow.append(self._build_wall_card(item, cur_wall, self.req_gen))
+            self._rerender_active_badges()
         return False
 
 

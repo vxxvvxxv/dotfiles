@@ -149,7 +149,9 @@ hl.on("hyprland.start", function()
 		hl.exec_cmd("~/.config/hypr/build-hyprspace.sh --auto")
 	end
 
-	hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP QT_QPA_PLATFORMTHEME")
+	hl.exec_cmd(
+		"dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP QT_QPA_PLATFORMTHEME HYPRLAND_INSTANCE_SIGNATURE"
+	)
 end)
 
 -----------------------------
