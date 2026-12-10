@@ -1832,6 +1832,9 @@ def main() -> None:
         cur_id = st.get("id", DEFAULT_THEME_ID)
         cur_mode = st.get("mode", "dark")
         target = args.target.strip()
+        if target in ("reset", "default"):
+            target = "global"
+            args.value = "reset"
         if target == "status" or not args.value:
             ov = load_overrides()
             g_ov = ov.get("global", {})
@@ -1905,12 +1908,26 @@ def main() -> None:
         affects_live = (eff_mode in ("both", "all")) or (eff_mode == cur_mode)
         if target == "global":
             mutate_wall_slot(ov["global"], clear_empty_keys=False)
+            # Clear matching per-theme wallpaper slots so global choice / reset to standard theme wallpapers
+            # isn't shadowed by an old per-theme pinned wallpaper on another theme
+            for tid_key in list(ov["themes"].keys()):
+                t_entry = dict(ov["themes"].get(tid_key, {}))
+                if eff_mode in ("all", "both"):
+                    for k in ("wallpaper", "wallpaper_light", "wallpaper_dark"):
+                        t_entry.pop(k, None)
+                else:
+                    t_entry.pop(f"wallpaper_{eff_mode}", None)
+                    t_entry.pop("wallpaper", None)
+                if t_entry:
+                    ov["themes"][tid_key] = t_entry
+                else:
+                    ov["themes"].pop(tid_key, None)
             save_overrides(ov)
             if affects_live:
                 wall = apply_wallpaper_only(cur_id, mode_override=cur_mode, reload_apps=not args.no_reload)
-                print(f"Глобальные обои ({eff_mode}): {'сброшены → ' + str(wall) if is_reset else wall}")
+                print(f"Глобальные обои ({eff_mode}): {'стандартные обои темы → ' + str(wall) if is_reset else wall}")
             else:
-                print(f"Глобальные обои ({eff_mode}): {'сброшены' if is_reset else resolved_path} (сохранено)")
+                print(f"Глобальные обои ({eff_mode}): {'стандартные обои темы' if is_reset else resolved_path} (сохранено)")
         else:
             tid = cur_id if target == "current" else target
             load_theme_by_id(tid)
