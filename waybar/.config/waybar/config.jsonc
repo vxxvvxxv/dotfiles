@@ -4,18 +4,53 @@
   "include": [
     "~/.local/state/hyprtheme/current/waybar-theme.jsonc"
   ],
-  "modules-left": ["hyprland/workspaces"],
+  "modules-left": ["hyprland/workspaces", "mpris"],
   "modules-center": ["hyprland/window"],
   "modules-right": [
+    "custom/recording",
     "group/expand",
     "network",
     "pulseaudio",
     "custom/brightness",
     "battery",
     "hyprland/language",
+    "custom/weather",
     "custom/theme",
     "clock",
   ],
+
+  "mpris": {
+    "format": "{player_icon}\u2009 {title}",
+    "format-paused": "{status_icon}\u2009 <i>{title}</i>",
+    "max-length": 28,
+    "tooltip-format": "{player}: {artist} — {title} ({status})",
+    "player-icons": {
+      "default": "󰎈",
+      "spotify": "",
+      "firefox": "󰈹",
+      "chromium": "",
+      "mpv": "󰐹",
+    },
+    "status-icons": {
+      "paused": "󰏤",
+    },
+  },
+
+  "custom/recording": {
+    "exec": "~/.config/waybar/scripts/recording.sh",
+    "return-type": "json",
+    "interval": 5,
+    "signal": 9,
+    "on-click": "~/.config/hypr/screenrecord.sh",
+  },
+
+  "custom/weather": {
+    "exec": "~/.config/waybar/scripts/weather.sh",
+    "return-type": "json",
+    "interval": 900,
+    "on-click": "rm -f /tmp/waybar-weather-astana.json && pkill -RTMIN+10 -x waybar || true",
+    "signal": 10,
+  },
 
   "hyprland/window": {
     "max-length": 60,

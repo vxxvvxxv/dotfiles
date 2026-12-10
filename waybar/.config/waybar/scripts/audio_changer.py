@@ -1,61 +1,109 @@
-#!/usr/bin/env python 
+#!/usr/bin/env python3
+import shutil
 import subprocess
+import sys
 
-# function to parse output of command "wpctl status" and return a dictionary of sinks with their id and name.
+
 def parse_wpctl_status():
-    # Execute the wpctl status command and store the output in a variable.
-    output = str(subprocess.check_output("wpctl status", shell=True, encoding='utf-8'))
-
-    # remove the ascii tree characters and return a list of lines
+    output = subprocess.check_output(["wpctl", "status"], text=True)
     lines = output.replace("├", "").replace("─", "").replace("│", "").replace("└", "").splitlines()
 
-    # get the index of the Sinks line as a starting point
     sinks_index = None
     for index, line in enumerate(lines):
         if "Sinks:" in line:
             sinks_index = index
             break
+    if sinks_index is None:
+        return []
 
-    # start by getting the lines after "Sinks:" and before the next blank line and store them in a list
     sinks = []
-    for line in lines[sinks_index +1:]:
+    for line in lines[sinks_index + 1:]:
         if not line.strip():
             break
         sinks.append(line.strip())
 
-    # remove the "[vol:" from the end of the sink name
-    for index, sink in enumerate(sinks):
-        sinks[index] = sink.split("[vol:")[0].strip()
-    
-    # strip the * from the default sink and instead append "- Default" to the end. Looks neater in the wofi list this way.
-    for index, sink in enumerate(sinks):
-        if sink.startswith("*"):
-            sinks[index] = sink.strip().replace("*", "").strip() + " - Default"
+    result = []
+    for sink in sinks:
+        clean = sink.split("[vol:")[0].strip()
+        is_default = clean.startswith("*")
+        if is_default:
+            clean = clean.lstrip("*").strip()
+        if "." not in clean:
+            continue
+        sid_str, name = clean.split(".", 1)
+        result.append(
+            {
+                "sink_id": int(sid_str.strip()),
+                "sink_name": name.strip(),
+                "is_default": is_default,
+            }
+        )
+    return result
 
-    # make the dictionary in this format {'sink_id': <int>, 'sink_name': <str>}
-    sinks_dict = [{"sink_id": int(sink.split(".")[0]), "sink_name": sink.split(".")[1].strip()} for sink in sinks]
 
-    return sinks_dict
+def main():
+    sinks = parse_wpctl_status()
+    if not sinks:
+        sys.exit(0)
 
-# get the list of sinks ready to put into wofi - highlight the current default sink
-output = ''
-sinks = parse_wpctl_status()
-for items in sinks:
-    if items['sink_name'].endswith(" - Default"):
-        output += f"<b>-> {items['sink_name']}</b>\n"
+    use_fuzzel = shutil.which("fuzzel") is not None
+    launcher = "fuzzel" if use_fuzzel else "wofi"
+    if subprocess.run(["pkill", "-x", launcher], check=False).returncode == 0:
+        sys.exit(0)
+
+    by_label = {}
+    rows = []
+    for item in sinks:
+        prefix = "● " if item["is_default"] else "○ "
+        suffix = " (активно)" if item["is_default"] else ""
+        label = f"{prefix}{item['sink_name']}{suffix}"
+        rows.append(label)
+        by_label[label] = item["sink_id"]
+
+    if use_fuzzel:
+        cmd = [
+            "fuzzel",
+            "--dmenu",
+            "--prompt",
+            "Аудио ❯  ",
+            "--width",
+            "52",
+            "--lines",
+            str(min(10, len(rows))),
+            "--anchor",
+            "top-right",
+            "--x-margin",
+            "20",
+            "--y-margin",
+            "10",
+        ]
     else:
-        output += f"{items['sink_name']}\n"
+        cmd = [
+            "wofi",
+            "--dmenu",
+            "--prompt",
+            "Аудиоустройство",
+            "--width",
+            "600",
+            "--height",
+            "240",
+            "--location",
+            "top_right",
+            "--xoffset",
+            "-60",
+            "--cache-file",
+            "/dev/null",
+        ]
 
-# Call wofi and show the list. take the selected sink name and set it as the default sink
-wofi_command = f"echo '{output}' | wofi --show=dmenu --hide-scroll --allow-markup --define=hide_search=true --location=top_right --width=600 --height=200 --xoffset=-60"
-wofi_process = subprocess.run(wofi_command, shell=True, encoding='utf-8', stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    res = subprocess.run(cmd, input="\n".join(rows), text=True, stdout=subprocess.PIPE, check=False)
+    if res.returncode != 0:
+        sys.exit(0)
 
-if wofi_process.returncode != 0:
-    print("User cancelled the operation.")
-    exit(0)
+    picked = res.stdout.strip()
+    if picked in by_label:
+        subprocess.run(["wpctl", "set-default", str(by_label[picked])], check=False)
 
-selected_sink_name = wofi_process.stdout.strip()
-sinks = parse_wpctl_status()
-selected_sink = next(sink for sink in sinks if sink['sink_name'] == selected_sink_name)
-subprocess.run(f"wpctl set-default {selected_sink['sink_id']}", shell=True)
+
+if __name__ == "__main__":
+    main()
 

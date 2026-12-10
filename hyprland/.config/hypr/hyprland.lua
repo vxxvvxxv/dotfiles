@@ -109,7 +109,8 @@ hl.config({
 
 local terminal = "foot"
 local fileManager = "dolphin"
-local menu = "wofi --show drun"
+local menu =
+	"sh -c 'if command -v fuzzel >/dev/null 2>&1; then pkill -x fuzzel || exec fuzzel; else pkill -x wofi || exec wofi --show drun; fi'"
 
 -------------------
 ---- AUTOSTART ----
@@ -126,10 +127,14 @@ hl.on("hyprland.start", function()
 	)
 
 	hl.exec_cmd("waybar")
-	hl.exec_cmd("hyprpaper")
+	-- Плавные обои через awww-daemon (с автоматическим fallback на hyprpaper)
+	hl.exec_cmd("if command -v awww-daemon >/dev/null 2>&1; then exec awww-daemon; else exec hyprpaper; fi")
 	hl.exec_cmd("sleep 0.6 && ~/.local/bin/hyprtheme restore")
 	hl.exec_cmd("swaync")
 	hl.exec_cmd("hypridle")
+	hl.exec_cmd("command -v hyprsunset >/dev/null && hyprsunset")
+	hl.exec_cmd("command -v cliphist >/dev/null && wl-paste --type text --watch cliphist store")
+	hl.exec_cmd("command -v cliphist >/dev/null && wl-paste --type image --watch cliphist store")
 	hl.exec_cmd("command -v dropbox >/dev/null && dropbox")
 	hl.exec_cmd(
 		'if ! command -v dropbox >/dev/null 2>&1; then for _ in 1 2 3 4 5 6; do mountpoint -q "$HOME/Dropbox" 2>/dev/null && break; sleep 0.5; done; fi; exec keepassxc'
@@ -138,6 +143,7 @@ hl.on("hyprland.start", function()
 
 	if is_laptop then
 		hl.exec_cmd("command -v blueman-applet >/dev/null && blueman-applet")
+		hl.exec_cmd("command -v kanshi >/dev/null && kanshi")
 	end
 
 	-- Swayosd
@@ -438,7 +444,7 @@ hl.bind(
 	hl.dsp.exec_cmd(fileManager),
 	{ desc = "Файловый менеджер (" .. fileManager .. ")" }
 )
-hl.bind(mainMod .. " + SPACE", hl.dsp.exec_cmd(menu), { desc = "Меню приложений (wofi)" })
+hl.bind(mainMod .. " + SPACE", hl.dsp.exec_cmd(menu), { desc = "Меню приложений (fuzzel)" })
 hl.bind(
 	mainMod .. " + N",
 	hl.dsp.exec_cmd("swaync-client -t -sw"),
@@ -458,6 +464,53 @@ hl.bind(
 	mainMod .. " + SHIFT + T",
 	hl.dsp.exec_cmd("~/.local/bin/hyprtheme gui"),
 	{ desc = "Апплет выбора темы оформления (Hyprtheme)" }
+)
+hl.bind(
+	mainMod .. " + SHIFT + W",
+	hl.dsp.exec_cmd("~/.local/bin/hyprtheme wallpapers"),
+	{ desc = "Апплет выбора обоев 4K (Hyprtheme)" }
+)
+hl.bind(
+	mainMod .. " + Escape",
+	hl.dsp.exec_cmd("~/.config/hypr/power-menu.sh"),
+	{ desc = "Меню питания (сон, перезагрузка, выход)" }
+)
+
+-- Повседневные утилиты (буфер обмена, эмодзи, OCR, пипетка, запись экрана, ночной свет)
+hl.bind(
+	"SUPER + V",
+	hl.dsp.exec_cmd("~/.config/hypr/clipboard.sh"),
+	{ desc = "История буфера обмена (cliphist)" }
+)
+hl.bind(
+	"SUPER + period",
+	hl.dsp.exec_cmd("~/.config/hypr/emoji.sh"),
+	{ desc = "Выбор эмодзи и символов (rofimoji)" }
+)
+hl.bind(
+	"SUPER + SHIFT + O",
+	hl.dsp.exec_cmd("~/.config/hypr/ocr.sh"),
+	{ desc = "OCR: распознать текст с экрана в буфер" }
+)
+hl.bind(
+	"SUPER + SHIFT + C",
+	hl.dsp.exec_cmd("~/.config/hypr/colorpicker.sh"),
+	{ desc = "Пипетка цвета #HEX (hyprpicker)" }
+)
+hl.bind(
+	"SUPER + R",
+	hl.dsp.exec_cmd("~/.config/hypr/screenrecord.sh"),
+	{ desc = "Запись области экрана (старт / стоп)" }
+)
+hl.bind(
+	"SUPER + SHIFT + R",
+	hl.dsp.exec_cmd("~/.config/hypr/screenrecord.sh --full"),
+	{ desc = "Запись всего экрана (старт / стоп)" }
+)
+hl.bind(
+	"SUPER + SHIFT + N",
+	hl.dsp.exec_cmd("~/.config/hypr/nightlight.sh toggle"),
+	{ desc = "Ночной свет вкл/выкл (hyprsunset)" }
 )
 
 -- Управление окнами
@@ -560,7 +613,7 @@ for i = 1, 10 do
 	)
 end
 
--- Спец. воркспейс (scratchpad)
+-- Спец. воркспейсы (scratchpads: общий, выпадающий терминал, музыка)
 hl.bind(
 	mainMod .. " + S",
 	hl.dsp.workspace.toggle_special("magic"),
@@ -571,6 +624,41 @@ hl.bind(
 	hl.dsp.window.move({ workspace = "special:magic" }),
 	{ desc = "Отправить окно в scratchpad" }
 )
+hl.bind(
+	mainMod .. " + grave",
+	hl.dsp.workspace.toggle_special("term"),
+	{ desc = "Выпадающий терминал (scratchpad)" }
+)
+hl.bind(
+	mainMod .. " + SHIFT + grave",
+	hl.dsp.window.move({ workspace = "special:term" }),
+	{ desc = "Отправить окно в scratchpad терминала" }
+)
+hl.bind(
+	mainMod .. " + M",
+	hl.dsp.workspace.toggle_special("music"),
+	{ desc = "Выпадающий плеер / музыка (scratchpad)" }
+)
+hl.bind(
+	mainMod .. " + SHIFT + M",
+	hl.dsp.window.move({ workspace = "special:music" }),
+	{ desc = "Отправить окно в scratchpad музыки" }
+)
+
+-- Плавный зум экрана (лупа): SUPER + колесо мыши / СКМ для сброса
+local zoom_level = 1.0
+hl.bind("SUPER + mouse_down", function()
+	zoom_level = math.min(4.0, zoom_level + 0.35)
+	hl.config({ cursor = { zoom_factor = zoom_level } })
+end, { desc = "Увеличить масштаб экрана (лупа)" })
+hl.bind("SUPER + mouse_up", function()
+	zoom_level = math.max(1.0, zoom_level - 0.35)
+	hl.config({ cursor = { zoom_factor = zoom_level } })
+end, { desc = "Уменьшить масштаб экрана (лупа)" })
+hl.bind("SUPER + mouse:274", function()
+	zoom_level = 1.0
+	hl.config({ cursor = { zoom_factor = 1.0 } })
+end, { desc = "Сбросить зум экрана (100%)" })
 
 -- Прокрутка воркспейсов колесом мыши
 hl.bind(
@@ -676,6 +764,11 @@ hl.bind(
 	hl.dsp.exec_cmd("hyprshot -m region --clipboard-only"),
 	{ desc = "Скриншот области в буфер" }
 )
+hl.bind(
+	"SUPER + SHIFT + S",
+	hl.dsp.exec_cmd("~/.config/hypr/screenshot-annotate.sh"),
+	{ desc = "Скриншот области с редактором (satty)" }
+)
 
 -- Сессия
 hl.bind("SUPER + SHIFT + L", hl.dsp.exec_cmd("hyprlock"), { desc = "Заблокировать экран" })
@@ -734,7 +827,40 @@ hl.window_rule({
 	match = { class = "^com\\.vxxvvxxv\\.hyprtheme$" },
 	float = true,
 	center = true,
-	size = { 940, 660 },
+	size = { 960, 690 },
+})
+
+-- Авто-float системных диалогов, утилит сети/Bluetooth и редактора скриншотов Satty
+hl.window_rule({
+	name = "float-system-dialogs",
+	match = {
+		class = "^(xdg-desktop-portal-gtk|nm-connection-editor|blueman-manager|org\\.kde\\.kcalc|com\\.gabm\\.satty)$",
+	},
+	float = true,
+	center = true,
+})
+
+hl.window_rule({
+	name = "float-file-pickers",
+	match = {
+		title = "^(Open File|Save File|Choose Files|Select File|Открытие файла|Сохранение файла)$",
+	},
+	float = true,
+	center = true,
+})
+
+-- Приватность при шаринге экрана (KeePassXC скрыт чёрным экраном в Meet/Zoom/OBS)
+hl.window_rule({
+	name = "privacy-keepassxc",
+	match = { class = "^org\\.keepassxc\\.KeePassXC$" },
+	no_screen_share = true,
+})
+
+-- Не гасить экран (hypridle) во время полноэкранного видео / игр
+hl.window_rule({
+	name = "idle-inhibit-fullscreen",
+	match = { fullscreen = true },
+	idle_inhibit = "fullscreen",
 })
 
 -- OLED Smart No-Border: скрывать рамку, когда на воркспейсе открыто всего одно тайловое окно
@@ -746,9 +872,9 @@ if theme and theme.smart_single_border then
 	})
 end
 
--- Размытие стеклянных оверлейных слоёв (Waybar, Wofi, SwayNC, SwayOSD)
+-- Размытие стеклянных оверлейных слоёв (Waybar, Fuzzel, Wofi, SwayNC, SwayOSD)
 if not theme or theme.layer_blur then
-	for _, ns in ipairs({ "waybar", "wofi", "swaync-control-center", "swaync-notification-window", "swayosd" }) do
+	for _, ns in ipairs({ "waybar", "launcher", "wofi", "swaync-control-center", "swaync-notification-window", "swayosd" }) do
 		hl.layer_rule({
 			name = "blur-" .. ns,
 			match = { namespace = "^" .. ns .. "$" },
@@ -759,9 +885,11 @@ if not theme or theme.layer_blur then
 end
 
 if theme and theme.instant_wofi then
-	hl.layer_rule({
-		name = "instant-wofi",
-		match = { namespace = "^wofi$" },
-		no_anim = true,
-	})
+	for _, ns in ipairs({ "launcher", "wofi" }) do
+		hl.layer_rule({
+			name = "instant-" .. ns,
+			match = { namespace = "^" .. ns .. "$" },
+			no_anim = true,
+		})
+	end
 end

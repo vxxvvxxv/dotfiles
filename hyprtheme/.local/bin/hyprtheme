@@ -692,6 +692,11 @@ def generate_waybar_files(theme: dict, parent_theme: dict) -> tuple[str, str]:
 #tray {{ padding: {pad_y} 6px; }}
 #temperature {{ color: {c['subtext']}; }}
 #temperature.critical {{ color: {c['urgent']}; font-weight: 800; }}
+#mpris {{ padding: {pad_y} 9px; color: {c['subtext']}; font-weight: 500; }}
+#mpris.playing {{ color: {c['text']}; }}
+#custom-weather {{ padding: {pad_y} 8px; color: {c['text']}; }}
+#custom-recording.recording {{ color: {c['urgent']}; font-weight: 800; padding: {pad_y} 9px; }}
+#custom-recording.idle {{ padding: 0; margin: 0; border: none; background: transparent; }}
 tooltip {{
     background: {c['mantle']};
     border: 1px solid {c['border_active']};
@@ -739,7 +744,7 @@ window#waybar {{
 #workspaces button.urgent {{ background: {c['urgent']}; color: {ui['on_urgent']}; }}
 #workspaces button:hover {{ background: {c['surface']}; color: {ui['accent_fg_surface']}; }}
 #window {{ color: {c['subtext']}; font-weight: 500; }}
-#custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
+#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-theme, #clock {{
     padding: 4px 8px;
     margin: 0 1px;
     border-radius: 4px;
@@ -747,7 +752,7 @@ window#waybar {{
     transition: background-color 0.18s ease, color 0.18s ease;
 }}
 {common_states}
-#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
+#mpris:hover, #custom-recording.recording:hover, #custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-weather:hover, #custom-theme:hover, #clock:hover {{
     background: {c['surface']};
     color: {ui['accent_fg_surface']};
 }}
@@ -788,7 +793,7 @@ window#waybar > box {{
 #workspaces button.urgent {{ background: {c['urgent']}; color: {ui['on_urgent']}; }}
 #workspaces button:hover {{ background: {c['surface']}; color: {c['text']}; }}
 #window {{ color: {c['subtext']}; font-weight: 500; }}
-#custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
+#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-theme, #clock {{
     background: {c['surface']};
     padding: 2px 8px;
     margin: 0 2px;
@@ -797,7 +802,7 @@ window#waybar > box {{
     transition: background-color 0.2s ease, color 0.2s ease;
 }}
 {common_states}
-#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
+#mpris:hover, #custom-recording.recording:hover, #custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-weather:hover, #custom-theme:hover, #clock:hover {{
     background: {c['border_inactive']};
     color: {shelf_hover_fg};
 }}
@@ -830,7 +835,7 @@ window#waybar {{
 #workspaces button.urgent {{ background: {c['urgent']}; color: {ui['on_urgent']}; }}
 #workspaces button:hover {{ background: {c['surface']}; color: {c['text']}; }}
 #window {{ color: {c['subtext']}; }}
-#custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
+#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-theme, #clock {{
     padding: 4px 9px;
     margin: 0;
     border-left: 1px solid {c['border_inactive']};
@@ -838,7 +843,7 @@ window#waybar {{
 }}
 {common_states}
 #clock {{ background: {c['surface']}; padding: 4px 11px; }}
-#custom-expand:hover, #temperature:hover, #temperature.critical:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #battery.charging:hover, #battery.plugged:hover, #battery.warning:not(.charging):hover, #battery.critical:not(.charging):hover, #language:hover, #custom-theme:hover, #clock:hover {{
+#mpris:hover, #custom-recording.recording:hover, #custom-expand:hover, #temperature:hover, #temperature.critical:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #battery.charging:hover, #battery.plugged:hover, #battery.warning:not(.charging):hover, #battery.critical:not(.charging):hover, #language:hover, #custom-weather:hover, #custom-theme:hover, #clock:hover {{
     background: {c['accent1']};
     color: {ui['on_accent']};
 }}
@@ -884,13 +889,13 @@ window#waybar.empty .modules-center {{ background: transparent; border-color: tr
 #workspaces button.urgent {{ background: {c['urgent']}; color: {ui['on_urgent']}; }}
 #workspaces button:hover {{ background: {c['surface']}; color: {ensure_contrast(c['accent2'], c['surface'], 4.6)}; }}
 #window {{ color: {ui['accent_fg']}; }}
-#custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
+#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-theme, #clock {{
     padding: 2px 8px;
     margin: 0 1px;
     color: {c['text']};
 }}
 {common_states}
-#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
+#mpris:hover, #custom-recording.recording:hover, #custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-weather:hover, #custom-theme:hover, #clock:hover {{
     background: {hex_to_rgba_css(c['accent1'], 0.18)};
     color: {hud_hover_fg};
 }}
@@ -960,7 +965,7 @@ window#waybar.empty .modules-center {{
 #workspaces button.urgent {{ background: {c['urgent']}; color: {ui['on_urgent']}; }}
 #workspaces button:hover {{ background: {surf_rgba}; color: {c['text']}; }}
 #window {{ color: {c['subtext']}; font-weight: 500; }}
-#custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
+#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-theme, #clock {{
     padding: 2px 8px;
     margin: 0 1px;
     border-radius: {inner_rad}px;
@@ -968,7 +973,7 @@ window#waybar.empty .modules-center {{
     transition: background-color 0.2s ease, color 0.2s ease;
 }}
 {common_states}
-#custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-theme:hover, #clock:hover {{
+#mpris:hover, #custom-recording.recording:hover, #custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-weather:hover, #custom-theme:hover, #clock:hover {{
     background: {surf_rgba};
     color: {ui['accent_fg_surface']};
 }}
@@ -987,7 +992,7 @@ window#waybar > box,
     border-right-color: transparent;
 }}
 #workspaces button,
-#custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-theme, #clock {{
+#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-theme, #clock {{
     border-left-color: transparent;
     border-right-color: transparent;
 }}
@@ -1384,6 +1389,86 @@ return {{
 """
 
 
+def fuzzel_hex(hex_color: str, alpha_float: float = 1.0) -> str:
+    h = strip_hash(hex_color)
+    a = max(0, min(255, round(alpha_float * 255)))
+    return f"{h}{a:02x}"
+
+
+def generate_fuzzel_ini(theme: dict, mode: str) -> str:
+    c = theme["colors"]
+    ui = theme.get("_ui") or {
+        "accent_fill": ensure_contrast(c["accent1"], c["bg"], 2.3),
+        "accent_fg_bg": ensure_contrast(c["accent1"], c["bg"], 4.6),
+        "accent_fg_surface": ensure_contrast(c["accent1"], c["surface"], 4.6),
+    }
+    h = theme["hypr"]
+    font = theme.get("waybar", {}).get("font", "JetBrainsMono Nerd Font")
+    rad = 0 if h.get("rounding_power", 2.0) == 1.0 else min(16, h["rounding"])
+    alpha = 0.88 if h["blur"].get("enabled", True) else 0.98
+    border_w = 1 if h["border_size"] == 0 else max(1, min(3, h["border_size"]))
+    border_col = c["border_inactive"] if h["border_size"] == 0 else c["border_active"]
+    icon_theme = "breeze" if mode == "light" else "breeze-dark"
+    sel_bg = blend_hex(c["bg"], c["accent1"], 0.18)
+    sel_match = ensure_contrast(c["accent1"], sel_bg, 4.6)
+
+    return f"""# Auto-generated Fuzzel theme: {theme['name']}
+[main]
+font={font}:size=12
+dpi-aware=yes
+icon-theme={icon_theme}
+icons-enabled=yes
+prompt="❯  "
+lines=12
+width=46
+horizontal-pad=18
+vertical-pad=14
+inner-pad=8
+layer=overlay
+
+[colors]
+background={fuzzel_hex(c['bg'], alpha)}
+text={fuzzel_hex(c['text'], 1.0)}
+prompt={fuzzel_hex(ui['accent_fg_bg'], 1.0)}
+placeholder={fuzzel_hex(c['subtext'], 0.85)}
+input={fuzzel_hex(c['text'], 1.0)}
+match={fuzzel_hex(ui['accent_fg_bg'], 1.0)}
+selection={fuzzel_hex(sel_bg, 0.96)}
+selection-text={fuzzel_hex(c['text'], 1.0)}
+selection-match={fuzzel_hex(sel_match, 1.0)}
+counter={fuzzel_hex(c['subtext'], 0.90)}
+border={fuzzel_hex(border_col, 0.92)}
+
+[border]
+width={border_w}
+radius={rad}
+"""
+
+
+def ensure_fuzzel_config_link() -> None:
+    """Link ~/.config/fuzzel/fuzzel.ini -> CURRENT_DIR/fuzzel.ini."""
+    target = CURRENT_DIR / "fuzzel.ini"
+    fdir = HOME / ".config" / "fuzzel"
+    user_ini = fdir / "fuzzel.ini"
+    try:
+        if fdir.is_symlink():
+            fdir.unlink()
+        fdir.mkdir(parents=True, exist_ok=True)
+        if user_ini.is_symlink() and user_ini.resolve() == target.resolve():
+            return
+        if user_ini.exists() and not user_ini.is_symlink():
+            txt = user_ini.read_text(encoding="utf-8", errors="ignore")
+            if "Auto-generated Fuzzel theme" not in txt:
+                backup = fdir / "fuzzel.ini.bak"
+                if not backup.exists():
+                    shutil.copy2(user_ini, backup)
+        if user_ini.exists() or user_ini.is_symlink():
+            user_ini.unlink()
+        user_ini.symlink_to(target)
+    except Exception:
+        pass
+
+
 def ensure_wofi_style_link() -> None:
     """Link ~/.config/wofi/style.css directly to CURRENT_DIR/wofi.css.
 
@@ -1524,6 +1609,8 @@ def apply_theme(theme_id: str, mode_override: str | None = None, reload_apps: bo
     write_atomic(CURRENT_DIR / "waybar-theme.jsonc", wb_jsonc)
     write_atomic(CURRENT_DIR / "wofi.css", generate_wofi_css(theme))
     ensure_wofi_style_link()
+    write_atomic(CURRENT_DIR / "fuzzel.ini", generate_fuzzel_ini(theme, mode))
+    ensure_fuzzel_config_link()
     swaync_css, swayosd_css = generate_swaync_swayosd_css(theme)
     write_atomic(CURRENT_DIR / "swaync.css", swaync_css)
     write_atomic(CURRENT_DIR / "swayosd.css", swayosd_css)
@@ -1660,7 +1747,9 @@ def apply_theme(theme_id: str, mode_override: str | None = None, reload_apps: bo
 
 
 def cmd_menu() -> None:
-    if subprocess.run(["pkill", "-x", "wofi"], check=False).returncode == 0:
+    use_fuzzel = shutil.which("fuzzel") is not None
+    launcher = "fuzzel" if use_fuzzel else "wofi"
+    if subprocess.run(["pkill", "-x", launcher], check=False).returncode == 0:
         return
     themes = load_all_themes()
     cur_id = get_current_state().get("id")
@@ -1672,8 +1761,19 @@ def cmd_menu() -> None:
         rows.append(line)
         id_by_line[line] = t["id"]
 
-    res = subprocess.run(
-        [
+    if use_fuzzel:
+        cmd = [
+            "fuzzel",
+            "--dmenu",
+            "--prompt",
+            "Темы ❯  ",
+            "--width",
+            "68",
+            "--lines",
+            str(min(14, len(rows))),
+        ]
+    else:
+        cmd = [
             "wofi",
             "--dmenu",
             "--insensitive",
@@ -1685,7 +1785,10 @@ def cmd_menu() -> None:
             "480",
             "--cache-file",
             "/dev/null",
-        ],
+        ]
+
+    res = subprocess.run(
+        cmd,
         input="\n".join(rows),
         text=True,
         stdout=subprocess.PIPE,
@@ -1796,6 +1899,7 @@ def main() -> None:
             apply_theme(st.get("id", DEFAULT_THEME_ID), reload_apps=False)
         else:
             ensure_wofi_style_link()
+            ensure_fuzzel_config_link()
             if not args.quiet:
                 print(f"Активна тема: {st.get('id', DEFAULT_THEME_ID)}")
     elif cmd == "restore":

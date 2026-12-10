@@ -1,0 +1,9 @@
+# Автопрофили мониторов для ноутбука (kanshi)
+profile laptop-only {
+    output eDP-1 enable mode 2944x1840@60Hz position 0,0 scale 2
+}
+
+profile laptop-docked {
+    output eDP-1 enable mode 2944x1840@60Hz position 0,0 scale 2
+    output * enable position 1472,0 scale 1.5
+}

@@ -53,8 +53,23 @@ yay -S --needed hyprland \
   hyprlock \
   hyprpaper \
   hyprshot \
+  hyprsunset \
+  hyprpicker \
+  awww \
   waybar \
+  fuzzel \
   wofi \
+  cliphist \
+  satty \
+  rofimoji \
+  wtype \
+  wf-recorder \
+  grim \
+  slurp \
+  tesseract \
+  tesseract-data-rus \
+  tesseract-data-eng \
+  kanshi \
   catppuccin-cursors-mocha \
   bibata-cursor-theme-bin \
   python-gobject \

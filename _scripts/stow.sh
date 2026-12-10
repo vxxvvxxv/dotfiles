@@ -17,6 +17,7 @@ PACKAGES=(
   hyprmocha
   hyprpaper
   hyprtheme
+  kanshi
   kernel-mgr
   nvim
   rclone

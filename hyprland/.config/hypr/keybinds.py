@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json
+import shutil
 import subprocess
 import sys
 
@@ -13,7 +14,10 @@ MODS = [
 KEY_NAMES = {
     "return": "Enter",
     "SPACE": "Space",
+    "Escape": "Esc",
     "slash": "/",
+    "period": ".",
+    "grave": "`",
     "equal": "+",
     "minus": "-",
     "mouse:272": "ЛКМ",
@@ -40,8 +44,10 @@ def format_combo(modmask: int, key: str) -> str:
 
 
 def main() -> None:
-    # Toggle off if wofi is already open
-    if subprocess.run(["pkill", "-x", "wofi"], check=False).returncode == 0:
+    use_fuzzel = shutil.which("fuzzel") is not None
+    launcher = "fuzzel" if use_fuzzel else "wofi"
+    # Toggle off if launcher is already open
+    if subprocess.run(["pkill", "-x", launcher], check=False).returncode == 0:
         return
 
     raw = subprocess.check_output(["hyprctl", "binds", "-j"], text=True)
@@ -60,7 +66,7 @@ def main() -> None:
         modmask = int(b.get("modmask", 0))
 
         # Collapse 1..0 workspace binds into two compact lines
-        if key in {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"}:
+        if key in {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"} and (modmask & 8):
             if desc.startswith("Воркспейс: перейти"):
                 if seen_ws_focus:
                     continue
@@ -83,8 +89,19 @@ def main() -> None:
     width = max(len(combo) for combo, _ in rows)
     lines = "\n".join(f"{combo:<{width}}  │  {desc}" for combo, desc in rows)
 
-    subprocess.run(
-        [
+    if use_fuzzel:
+        cmd = [
+            "fuzzel",
+            "--dmenu",
+            "--prompt",
+            "Клавиши ❯  ",
+            "--width",
+            "78",
+            "--lines",
+            "20",
+        ]
+    else:
+        cmd = [
             "wofi",
             "--dmenu",
             "--insensitive",
@@ -96,11 +113,9 @@ def main() -> None:
             "620",
             "--cache-file",
             "/dev/null",
-        ],
-        input=lines,
-        text=True,
-        check=False,
-    )
+        ]
+
+    subprocess.run(cmd, input=lines, text=True, check=False)
 
 
 if __name__ == "__main__":
