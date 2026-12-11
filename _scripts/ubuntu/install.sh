@@ -16,7 +16,7 @@ APT_PACKAGES=(
   git curl wget unzip stow build-essential gnupg
   python3 python3-pip python3-venv
   nodejs npm golang-go
-  fzf ripgrep foot keepassxc waybar wofi xclip rclone fuse3
+  fzf ripgrep foot keepassxc waybar xclip rclone fuse3
   openvpn wireguard-tools net-tools iptables libxss1
 )
 MISSING=()

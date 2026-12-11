@@ -1895,8 +1895,8 @@ def main() -> None:
         print(json.dumps(st, ensure_ascii=False, indent=2))
     elif cmd == "ensure":
         st = get_current_state()
-        if not (CURRENT_DIR / "hypr.lua").is_file():
-            apply_theme(st.get("id", DEFAULT_THEME_ID), reload_apps=False)
+        if not (CURRENT_DIR / "hypr.lua").is_file() or not (CURRENT_DIR / "fuzzel.ini").is_file():
+            apply_theme(st.get("id", DEFAULT_THEME_ID), mode_override=st.get("mode"), reload_apps=False)
         else:
             ensure_wofi_style_link()
             ensure_fuzzel_config_link()

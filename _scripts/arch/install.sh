@@ -58,7 +58,6 @@ yay -S --needed hyprland \
   awww \
   waybar \
   fuzzel \
-  wofi \
   cliphist \
   satty \
   rofimoji \

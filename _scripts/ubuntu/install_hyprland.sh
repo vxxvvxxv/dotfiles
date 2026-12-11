@@ -68,6 +68,40 @@ install_missing_apt() {
     fi
 }
 
+install_available_apt() {
+    local label="$1"
+    shift
+    local missing=()
+    local checked_update=false
+    for pkg in "$@"; do
+        if dpkg -s "$pkg" &>/dev/null; then
+            continue
+        fi
+        if ! apt-cache show "$pkg" &>/dev/null; then
+            if ! $checked_update; then
+                sudo apt-get update >/dev/null 2>&1 || true
+                checked_update=true
+            fi
+        fi
+        if apt-cache show "$pkg" &>/dev/null; then
+            missing+=("$pkg")
+        else
+            echo "   [apt] $pkg not available in current Ubuntu repos (will use fallback if configured)"
+        fi
+    done
+    if [ "${#missing[@]}" -gt 0 ]; then
+        echo "-> $label: installing ${missing[*]}"
+        if ! $checked_update; then
+            sudo apt-get update
+        fi
+        sudo apt-get install -y "${missing[@]}"
+    else
+        echo "-> $label: all available apt packages already installed"
+    fi
+}
+
+export PATH="$HOME/.cargo/bin:$HOME/go/bin:$PATH"
+
 echo "=== Installing Hyprland ecosystem runtime packages ==="
 RUNTIME_PACKAGES=(
     hyprlock
@@ -76,7 +110,6 @@ RUNTIME_PACKAGES=(
     xdg-desktop-portal-hyprland
     xdg-desktop-portal-gtk
     waybar
-    wofi
     foot
     sway-notification-center
     swayosd
@@ -110,8 +143,23 @@ RUNTIME_PACKAGES=(
     python3-cairo
     gir1.2-gtk-4.0
     gir1.2-adw-1
+    tesseract-ocr
+    tesseract-ocr-rus
+    tesseract-ocr-eng
 )
 install_missing_apt "hyprland runtime packages" "${RUNTIME_PACKAGES[@]}"
+
+EXTRA_APT_PACKAGES=(
+    fuzzel
+    cliphist
+    rofimoji
+    wtype
+    wf-recorder
+    kanshi
+    hyprpicker
+    hyprsunset
+)
+install_available_apt "hyprland productivity utilities" "${EXTRA_APT_PACKAGES[@]}"
 
 # --- Build Hyprland 0.57+ & hyprland-guiutils into /opt/hyprland ---
 echo "=== Checking Hyprland ($HYPRLAND_TAG) & hyprland-guiutils ($HYPRLAND_GUIUTILS_TAG) ==="
@@ -393,22 +441,109 @@ if systemctl --user show-environment &>/dev/null && systemctl --user list-unit-f
     systemctl --user enable --now darkman.service 2>/dev/null || true
 fi
 
-# --- Catppuccin Mocha Dark cursors ---
-echo "-> catppuccin-mocha-dark-cursors"
-CURSOR_DIR="$HOME/.local/share/icons/catppuccin-mocha-dark-cursors"
-if [ -d "$CURSOR_DIR" ]; then
+# --- cliphist (fallback via Go if missing from apt) ---
+echo "-> cliphist"
+if command -v cliphist &>/dev/null; then
     echo "   already installed"
 else
-    mkdir -p "$HOME/.local/share/icons" "$HOME/.icons"
-    CURSOR_URL=$(curl -s https://api.github.com/repos/catppuccin/cursors/releases/latest | grep -oP '"browser_download_url":\s*"\K[^"]*catppuccin-mocha-dark-cursors\.zip')
-    curl -fsSL "$CURSOR_URL" -o /tmp/catppuccin-cursors.zip
-    unzip -oq /tmp/catppuccin-cursors.zip -d "$HOME/.local/share/icons"
-    rm -f /tmp/catppuccin-cursors.zip
-    ln -sfn "$CURSOR_DIR" "$HOME/.icons/catppuccin-mocha-dark-cursors"
+    install_missing_apt "cliphist build deps" golang-go
+    GOTOOLCHAIN=auto go install go.senan.xyz/cliphist@latest
+    if [ -x "$HOME/go/bin/cliphist" ]; then
+        sudo install -m 0755 "$HOME/go/bin/cliphist" /usr/local/bin/cliphist
+    fi
 fi
 
-# --- Bibata Modern Ice & Amber cursors (for Glass, Brutalist & Sci-Fi HUD themes) ---
-for bibata in Bibata-Modern-Ice Bibata-Modern-Amber; do
+# --- rofimoji (fallback via pip if missing from apt) ---
+echo "-> rofimoji"
+if command -v rofimoji &>/dev/null; then
+    echo "   already installed"
+else
+    python3 -m pip install --user --break-system-packages rofimoji || true
+fi
+
+# --- satty (Wayland screenshot annotator, Rust + GTK4) ---
+echo "-> satty"
+if command -v satty &>/dev/null; then
+    echo "   already installed: $(satty --version 2>/dev/null || echo ok)"
+else
+    install_missing_apt "satty build deps" libgtk-4-dev libadwaita-1-dev libepoxy-dev pkgconf build-essential
+    if ! command -v cargo &>/dev/null; then
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+        export PATH="$HOME/.cargo/bin:$PATH"
+    fi
+    cargo install --locked satty
+    if [ -x "$HOME/.cargo/bin/satty" ]; then
+        sudo install -m 0755 "$HOME/.cargo/bin/satty" /usr/local/bin/satty
+    fi
+fi
+
+# --- awww (animated / smooth-transition Wayland wallpaper daemon, successor to swww) ---
+echo "-> awww"
+if command -v awww &>/dev/null && command -v awww-daemon &>/dev/null; then
+    echo "   already installed: $(awww --version 2>/dev/null || echo ok)"
+else
+    install_missing_apt "awww build deps" build-essential pkgconf libwayland-dev wayland-protocols liblz4-dev
+    if ! command -v cargo &>/dev/null; then
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+        export PATH="$HOME/.cargo/bin:$PATH"
+    fi
+    AWWW_TMP="$(mktemp -d /tmp/awww.XXXXXX)"
+    git -c advice.detachedHead=false clone --depth 1 "https://codeberg.org/LGFae/awww.git" "$AWWW_TMP"
+    (cd "$AWWW_TMP" && cargo build --release)
+    for b in awww awww-daemon; do
+        if [ -x "$AWWW_TMP/target/release/$b" ]; then
+            sudo install -m 0755 "$AWWW_TMP/target/release/$b" "/usr/local/bin/$b"
+        fi
+    done
+    rm -rf "$AWWW_TMP"
+fi
+
+# --- hyprpicker & hyprsunset (build against /opt/hyprland if not packaged in apt) ---
+for htool in hyprpicker hyprsunset; do
+    echo "-> $htool"
+    if command -v "$htool" &>/dev/null; then
+        echo "   already installed"
+    else
+        install_missing_apt "$htool build deps" cmake ninja-build pkgconf g++ libwayland-dev libpango1.0-dev libcairo2-dev libjpeg-dev
+        HTOOL_TMP="$(mktemp -d "/tmp/${htool}.XXXXXX")"
+        git -c advice.detachedHead=false clone --depth 1 "https://github.com/hyprwm/${htool}.git" "$HTOOL_TMP"
+        PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/share/pkgconfig:${PKG_CONFIG_PATH:-}" \
+        PATH="$PREFIX/bin:$PATH" \
+            cmake -S "$HTOOL_TMP" -B "$HTOOL_TMP/build" -G Ninja \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+                -DCMAKE_PREFIX_PATH="$PREFIX" \
+                -DCMAKE_INSTALL_RPATH="$PREFIX/lib" \
+                -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
+        cmake --build "$HTOOL_TMP/build" -j"$JOBS"
+        sudo cmake --install "$HTOOL_TMP/build"
+        if [ -x "$PREFIX/bin/$htool" ]; then
+            sudo ln -sf "$PREFIX/bin/$htool" "/usr/local/bin/$htool"
+        fi
+        rm -rf "$HTOOL_TMP"
+    fi
+done
+
+# --- Catppuccin Mocha & Latte Dark cursors ---
+for ccur in catppuccin-mocha-dark-cursors catppuccin-latte-dark-cursors; do
+    echo "-> $ccur"
+    CURSOR_DIR="$HOME/.local/share/icons/$ccur"
+    if [ -d "$CURSOR_DIR" ]; then
+        echo "   already installed"
+    else
+        mkdir -p "$HOME/.local/share/icons" "$HOME/.icons"
+        CURSOR_URL=$(curl -s https://api.github.com/repos/catppuccin/cursors/releases/latest | grep -oP '"browser_download_url":\s*"\K[^"]*'"${ccur}"'\.zip')
+        if [ -n "$CURSOR_URL" ]; then
+            curl -fsSL "$CURSOR_URL" -o "/tmp/${ccur}.zip"
+            unzip -oq "/tmp/${ccur}.zip" -d "$HOME/.local/share/icons"
+            rm -f "/tmp/${ccur}.zip"
+            ln -sfn "$CURSOR_DIR" "$HOME/.icons/$ccur"
+        fi
+    fi
+done
+
+# --- Bibata Modern cursors (for Glass, Brutalist, Light & Sci-Fi HUD themes) ---
+for bibata in Bibata-Modern-Ice Bibata-Modern-Amber Bibata-Modern-Classic; do
     echo "-> $bibata"
     BIBATA_DIR="$HOME/.local/share/icons/$bibata"
     if [ -d "$BIBATA_DIR" ]; then
