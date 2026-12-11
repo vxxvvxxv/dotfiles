@@ -1,30 +1,28 @@
-export PATH="$HOME/.npm-global/bin:$PATH"
-eval "$(starship init zsh)"
-eval "$(zoxide init zsh)"
+# ================================================
+# Interactive Zsh configuration
+# ================================================
 
-MOZ_ENABLE_WAYLAND=1
-
-# Source manjaro-zsh-configuration
+# Source manjaro-zsh-configuration (if present)
 if [[ -e /usr/share/zsh/manjaro-zsh-config ]]; then
   source /usr/share/zsh/manjaro-zsh-config
 fi
-# Use manjaro zsh prompt
 if [[ -e /usr/share/zsh/manjaro-zsh-prompt ]]; then
   source /usr/share/zsh/manjaro-zsh-prompt
 fi
 
-# Set up fzf key bindings and fuzzy completion
-source <(fzf --zsh)
-
+# Prompt, directory jumper, and fuzzy finder
+(( $+commands[starship] )) && eval "$(starship init zsh)"
+(( $+commands[zoxide] )) && eval "$(zoxide init zsh)"
+(( $+commands[fzf] )) && source <(fzf --zsh)
 
 # ================================================
-# Alias
+# Aliases
 # ================================================
 
 alias k="kubectl"
 alias task="go-task"
 alias cl="clear"
-if command -v pacman &>/dev/null; then
+if (( $+commands[pacman] )); then
   alias i="sudo pacman -S"
 else
   alias i="sudo apt install"
@@ -45,50 +43,20 @@ alias ts="date +%s"
 alias gg="git clone"
 
 # ================================================
-# PATH
+# Interactive GPG / SSH agent & version managers
 # ================================================
 
-### MANAGED BY RANCHER DESKTOP START (DO NOT EDIT)
-export PATH="$HOME/.rd/bin:$PATH"
-### MANAGED BY RANCHER DESKTOP END (DO NOT EDIT)
-
-# pnpm
-export PNPM_HOME="$HOME/.local/share/pnpm"
-case ":$PATH:" in
-  *":$PNPM_HOME:"*) ;;
-  *) export PATH="$PNPM_HOME:$PATH" ;;
-esac
-# pnpm end
-
-# Local (bin)
-export PATH="$HOME/.local/bin:$PATH"
-# Local (Go)
-export PATH="/usr/local/go/bin:$PATH"
-# Go bin
-export PATH="$HOME/go/bin:$PATH"
-
-# Gem bin
-export PATH="$HOME/.local/share/gem/ruby/3.3.0/bin:$PATH"
-
-# Added by Antigravity CLI installer
-export PATH="$HOME/.local/bin:$PATH"
-
-# Set gpg for ssh
-unset SSH_AGENT_PID
-if [ "${gnupg_SSH_AUTH_SOCK_by:-0}" -ne $$ ]; then
-  export SSH_AUTH_SOCK="$(gpgconf --list-dirs agent-ssh-socket)"
+if (( $+commands[gpgconf] )); then
+  unset SSH_AGENT_PID
+  if [ "${gnupg_SSH_AUTH_SOCK_by:-0}" -ne $$ ]; then
+    export SSH_AUTH_SOCK="$(gpgconf --list-dirs agent-ssh-socket)"
+  fi
+  export GPG_TTY="${TTY:-$(tty)}"
+  gpg-connect-agent updatestartuptty /bye >/dev/null 2>&1
 fi
-# GPG fix
-export GPG_TTY=$(tty)
-gpg-connect-agent updatestartuptty /bye >/dev/null
 
 # Gvm
 [[ -s "$HOME/.gvm/scripts/gvm" ]] && source "$HOME/.gvm/scripts/gvm"
 
-# EDITOR
-EDITOR=nvim
-
 # Work configs
-[[ -f ~/.zshrc_work ]] && source ~/.zshrc_work
-
-
+[[ -f "$HOME/.zshrc_work" ]] && source "$HOME/.zshrc_work"

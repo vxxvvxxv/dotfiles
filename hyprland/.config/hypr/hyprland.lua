@@ -99,7 +99,7 @@ hl.config({
 		-- cm_fs_passthrough = 1, -- проброс метаданных цвета (для версий Hyprland до 0.55; в 0.55+ работает автоматически)
 	},
 	cursor = {
-		no_hardware_cursors = is_laptop and 2 or 1, -- на AMD Polaris + 10-bit аппаратный KMS-курсор пропадает после обновления aquamarine/mesa
+		no_hardware_cursors = 1, -- отключаем аппаратный KMS-курсор: на AMD Polaris (10-bit) курсор пропадает, а на Snapdragon X Elite (Adreno/msm) renderHWCursorBuffer вызывает SIGABRT в CHyprOpenGLImpl::beginSimple
 	},
 })
 
@@ -110,7 +110,7 @@ hl.config({
 local terminal = "foot"
 local fileManager = "dolphin"
 local menu =
-	"sh -c 'if command -v fuzzel >/dev/null 2>&1; then pkill -x fuzzel || exec fuzzel; else pkill -x wofi || exec wofi --show drun; fi'"
+	'sh -c \'export PATH="$HOME/.local/bin:$PATH"; if command -v fuzzel >/dev/null 2>&1; then pkill -x fuzzel || exec fuzzel; else pkill -x wofi || exec wofi --show drun; fi\''
 
 -------------------
 ---- AUTOSTART ----
@@ -156,7 +156,7 @@ hl.on("hyprland.start", function()
 	end
 
 	hl.exec_cmd(
-		"dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP QT_QPA_PLATFORMTHEME HYPRLAND_INSTANCE_SIGNATURE"
+		"dbus-update-activation-environment --systemd PATH WAYLAND_DISPLAY XDG_CURRENT_DESKTOP QT_QPA_PLATFORMTHEME HYPRLAND_INSTANCE_SIGNATURE"
 	)
 end)
 
@@ -165,6 +165,22 @@ end)
 -----------------------------
 
 -- https://wiki.hypr.land/Configuring/Advanced-and-Cool/Environment-variables/
+if home_dir ~= "" then
+	local cur_path = (os and os.getenv and os.getenv("PATH")) or "/usr/local/bin:/usr/bin:/bin"
+	local extra_bins = {
+		home_dir .. "/.local/bin",
+		home_dir .. "/go/bin",
+		home_dir .. "/.cargo/bin",
+		home_dir .. "/.npm-global/bin",
+	}
+	for i = #extra_bins, 1, -1 do
+		local dir = extra_bins[i]
+		if not (":" .. cur_path .. ":"):find(":" .. dir .. ":", 1, true) then
+			cur_path = dir .. ":" .. cur_path
+		end
+	end
+	hl.env("PATH", cur_path)
+end
 hl.env("XCURSOR_SIZE", "24")
 hl.env("HYPRCURSOR_SIZE", "24")
 hl.env("QT_QPA_PLATFORMTHEME", "kde")
