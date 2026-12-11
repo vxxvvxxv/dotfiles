@@ -507,15 +507,18 @@ for htool in hyprpicker hyprsunset; do
         install_missing_apt "$htool build deps" cmake ninja-build pkgconf g++ libwayland-dev libpango1.0-dev libcairo2-dev libjpeg-dev
         HTOOL_TMP="$(mktemp -d "/tmp/${htool}.XXXXXX")"
         git -c advice.detachedHead=false clone --depth 1 "https://github.com/hyprwm/${htool}.git" "$HTOOL_TMP"
-        PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/share/pkgconfig:${PKG_CONFIG_PATH:-}" \
-        PATH="$PREFIX/bin:$PATH" \
+        (
+            export PATH="$PREFIX/bin:$PATH"
+            export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/share/pkgconfig:${PKG_CONFIG_PATH:-}"
+            export LD_LIBRARY_PATH="$PREFIX/lib:${LD_LIBRARY_PATH:-}"
             cmake -S "$HTOOL_TMP" -B "$HTOOL_TMP/build" -G Ninja \
                 -DCMAKE_BUILD_TYPE=Release \
                 -DCMAKE_INSTALL_PREFIX="$PREFIX" \
                 -DCMAKE_PREFIX_PATH="$PREFIX" \
                 -DCMAKE_INSTALL_RPATH="$PREFIX/lib" \
                 -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
-        cmake --build "$HTOOL_TMP/build" -j"$JOBS"
+            cmake --build "$HTOOL_TMP/build" -j"$JOBS"
+        )
         sudo cmake --install "$HTOOL_TMP/build"
         if [ -x "$PREFIX/bin/$htool" ]; then
             sudo ln -sf "$PREFIX/bin/$htool" "/usr/local/bin/$htool"
