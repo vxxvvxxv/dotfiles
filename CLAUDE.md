@@ -48,3 +48,7 @@ hyprtheme new <my-theme> --base catppuccin-mocha
 
 1. Create `<package>/.config/<tool>/` (or whatever path under `$HOME` the config belongs to).
 2. Add the package name to the `PACKAGES` array in `_scripts/stow.sh`.
+
+## Reserved Keybindings (Hyprland)
+
+- **`ALT + O`** and **`ALT + U`** are reserved for **KeePassXC** autofill — NEVER bind them in `hyprland/.config/hypr/hyprland.lua`.

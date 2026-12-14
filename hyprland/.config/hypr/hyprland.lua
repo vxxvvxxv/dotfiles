@@ -530,6 +530,7 @@ hl.bind(
 )
 
 -- Управление окнами
+-- ЗАРЕЗЕРВИРОВАНО для автозаполнения KeePassXC (НЕ биндить!): ALT + O, ALT + U
 hl.bind(mainMod .. " + C", hl.dsp.window.close(), { desc = "Закрыть активное окно" })
 hl.bind(
 	mainMod .. " + F",
@@ -553,7 +554,7 @@ hl.bind(
 	{ desc = "Закрепить плавающее окно на всех воркспейсах" }
 )
 hl.bind(
-	mainMod .. " + O",
+	mainMod .. " + backslash",
 	hl.dsp.layout("togglesplit"),
 	{ desc = "Переключить направление сплита (dwindle)" }
 )

@@ -16,6 +16,7 @@ KEY_NAMES = {
     "SPACE": "Space",
     "Escape": "Esc",
     "slash": "/",
+    "backslash": "\\",
     "period": ".",
     "grave": "`",
     "equal": "+",
