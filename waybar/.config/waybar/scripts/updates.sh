@@ -11,7 +11,48 @@ import time
 from pathlib import Path
 
 CACHE_FILE = Path("/tmp/waybar-updates.cache")
+NOTIFY_STATE_FILE = Path("/tmp/waybar-updates.notified")
 CACHE_TTL = 1800  # 30 minutes (bypassed when cache file is removed on RTMIN+11)
+
+
+def notify_if_changed(total: int, summary: str, body: str) -> None:
+    """Send a single unobtrusive desktop notification when new updates appear (no hourly spam)."""
+    if total <= 0:
+        NOTIFY_STATE_FILE.unlink(missing_ok=True)
+        return
+    if not shutil.which("notify-send"):
+        return
+    prev = ""
+    if NOTIFY_STATE_FILE.is_file():
+        try:
+            prev = NOTIFY_STATE_FILE.read_text(encoding="utf-8").strip()
+        except Exception:
+            pass
+    sig = f"{total}:{summary}"
+    if prev == sig:
+        return
+    try:
+        subprocess.run(
+            [
+                "notify-send",
+                "-u",
+                "low",
+                "-a",
+                "Обновления",
+                "-i",
+                "system-software-update",
+                "-t",
+                "6000",
+                summary,
+                body,
+            ],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        NOTIFY_STATE_FILE.write_text(sig, encoding="utf-8")
+    except Exception:
+        pass
 
 
 def detect_os() -> str:
@@ -140,6 +181,15 @@ def main() -> None:
         CACHE_FILE.write_text(payload, encoding="utf-8")
     except Exception:
         pass
+
+    if out.get("class") == "has-updates":
+        first_line = out.get("tooltip", "").splitlines()[0] if out.get("tooltip") else "Доступны обновления"
+        count_str = "".join(ch for ch in out.get("text", "") if ch.isdigit())
+        total_n = int(count_str) if count_str else 1
+        notify_if_changed(total_n, first_line, "Нажмите на иконку 󰏗 в Waybar для обновления")
+    else:
+        notify_if_changed(0, "", "")
+
     print(payload)
 
 

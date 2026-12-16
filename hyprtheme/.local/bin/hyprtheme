@@ -1844,6 +1844,8 @@ def main() -> None:
     sub.add_parser("current", help="Показать текущую тему")
     p_ens = sub.add_parser("ensure", help="Инициализировать файлы активной темы, если ещё не созданы")
     p_ens.add_argument("--quiet", action="store_true")
+    p_ref = sub.add_parser("refresh", help="Перегенерировать конфиги активной темы и перезагрузить панель/Hyprland (для init.sh)")
+    p_ref.add_argument("--no-reload", action="store_true")
     sub.add_parser("restore", help="Восстановить курсор и обои активной темы при старте сессии Hyprland")
 
     p_set = sub.add_parser("set", help="Применить тему по ID")
@@ -1916,6 +1918,13 @@ def main() -> None:
             ensure_fuzzel_config_link()
             if not args.quiet:
                 print(f"Активна тема: {st.get('id', DEFAULT_THEME_ID)}")
+    elif cmd == "refresh":
+        st = get_current_state()
+        is_live = (not args.no_reload) and (
+            bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"))
+            or subprocess.run(["pgrep", "-x", "Hyprland"], stdout=subprocess.DEVNULL).returncode == 0
+        )
+        apply_theme(st.get("id", DEFAULT_THEME_ID), mode_override=st.get("mode"), reload_apps=is_live, sync_gtk=False)
     elif cmd == "restore":
         st = get_current_state()
         if not (CURRENT_DIR / "hypr.lua").is_file():

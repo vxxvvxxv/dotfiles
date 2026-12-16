@@ -52,3 +52,7 @@ hyprtheme new <my-theme> --base catppuccin-mocha
 ## Reserved Keybindings (Hyprland)
 
 - **`ALT + O`** and **`ALT + U`** are reserved for **KeePassXC** autofill — NEVER bind them in `hyprland/.config/hypr/hyprland.lua`.
+
+## Workflow Rules
+
+- Whenever the user proposes or requests any new feature, tool, config, script, or tweak in `dotfiles`, **always explicitly ask** whether it should also be wired into `init.sh` (including Arch & Ubuntu install scripts, `stow.sh`, systemd user services, and post-init reload steps).

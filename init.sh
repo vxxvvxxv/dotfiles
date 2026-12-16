@@ -34,3 +34,10 @@ if command -v systemctl &>/dev/null && systemctl --user show-environment &>/dev/
     systemctl --user enable --now darkman.service 2>/dev/null || true
   fi
 fi
+
+# Refresh generated theme configs (waybar.css, fuzzel.ini, hypr.lua) and reload live Waybar/Hyprland if running
+rm -f /tmp/waybar-updates.cache /tmp/waybar-updates.notified
+if [ -x "$HOME/.local/bin/hyprtheme" ]; then
+  "$HOME/.local/bin/hyprtheme" refresh || true
+fi
+pkill -RTMIN+11 -x waybar 2>/dev/null || true
