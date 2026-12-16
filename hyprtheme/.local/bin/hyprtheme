@@ -29,6 +29,7 @@ from pathlib import Path
 
 HOME = Path.home()
 THEMES_DIR = HOME / ".config" / "hyprtheme" / "themes"
+USER_THEMES_DIR = HOME / ".local" / "share" / "hyprtheme" / "themes"
 STATE_DIR = HOME / ".local" / "state" / "hyprtheme"
 CURRENT_DIR = STATE_DIR / "current"
 OVERRIDES_FILE = STATE_DIR / "overrides.json"
@@ -275,34 +276,39 @@ def hypr_rgba(hex_color: str, alpha_float: float = 1.0) -> str:
 
 
 def load_all_themes(include_hidden: bool = False) -> list[dict]:
-    themes: list[dict] = []
-    if not THEMES_DIR.is_dir():
-        return themes
-    for p in sorted(THEMES_DIR.glob("*.json")):
-        try:
-            data = json.loads(p.read_text(encoding="utf-8"))
-            data.setdefault("id", p.stem)
-            data["_path"] = str(p)
-            if not include_hidden and data.get("hidden", False):
-                continue
-            themes.append(data)
-        except Exception as exc:
-            print(f"Warning: failed to parse {p}: {exc}", file=sys.stderr)
+    themes_by_id: dict[str, dict] = {}
+    for base_dir, is_user in ((THEMES_DIR, False), (USER_THEMES_DIR, True)):
+        if not base_dir.is_dir():
+            continue
+        for p in sorted(base_dir.glob("*.json")):
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                tid = data.setdefault("id", p.stem)
+                data["_path"] = str(p)
+                data["_user_installed"] = is_user
+                if not include_hidden and data.get("hidden", False):
+                    continue
+                themes_by_id[tid] = data
+            except Exception as exc:
+                print(f"Warning: failed to parse {p}: {exc}", file=sys.stderr)
+    themes = list(themes_by_id.values())
     themes.sort(key=lambda t: (t.get("order", 999), t.get("name", t["id"])))
     return themes
 
 
 def load_theme_by_id(theme_id: str) -> dict:
-    p = THEMES_DIR / f"{theme_id}.json"
-    if not p.is_file():
-        for cand in load_all_themes(include_hidden=True):
-            if cand["id"] == theme_id:
-                return cand
-        raise FileNotFoundError(f"Тема '{theme_id}' не найдена в {THEMES_DIR}")
-    data = json.loads(p.read_text(encoding="utf-8"))
-    data.setdefault("id", p.stem)
-    data["_path"] = str(p)
-    return data
+    for base_dir, is_user in ((USER_THEMES_DIR, True), (THEMES_DIR, False)):
+        p = base_dir / f"{theme_id}.json"
+        if p.is_file():
+            data = json.loads(p.read_text(encoding="utf-8"))
+            data.setdefault("id", p.stem)
+            data["_path"] = str(p)
+            data["_user_installed"] = is_user
+            return data
+    for cand in load_all_themes(include_hidden=True):
+        if cand["id"] == theme_id:
+            return cand
+    raise FileNotFoundError(f"Тема '{theme_id}' не найдена в {THEMES_DIR} или {USER_THEMES_DIR}")
 
 
 def get_current_state() -> dict:
@@ -1848,10 +1854,14 @@ def main() -> None:
     p_sync = sub.add_parser("sync-mode", help="Синхронизировать режим light/dark (для darkman / switch-theme)")
     p_sync.add_argument("mode", choices=["dark", "light"])
 
-    sub.add_parser("menu", help="Быстрое меню выбора темы в Wofi")
-    p_gui = sub.add_parser("gui", help="Открыть/скрыть графический апплет выбора тем и обоев")
-    p_gui.add_argument("--tab", choices=["themes", "wallpapers"], default="themes", help="Какую вкладку открыть")
+    sub.add_parser("menu", help="Быстрое меню выбора темы в Fuzzel/Wofi")
+    p_gui = sub.add_parser("gui", help="Открыть/скрыть графический апплет выбора тем, обоев и каталога")
+    p_gui.add_argument("--tab", choices=["themes", "wallpapers", "catalog"], default="themes", help="Какую вкладку открыть")
     sub.add_parser("wallpapers", help="Открыть сразу вкладку обоев в графическом апплете")
+    sub.add_parser("catalog", help="Открыть сразу онлайн-каталог тем в графическом апплете")
+
+    p_rm = sub.add_parser("remove", help="Удалить скачанную пользовательскую тему из ~/.local/share/hyprtheme/themes")
+    p_rm.add_argument("theme_id")
 
     p_wall = sub.add_parser("wallpaper", help="Задать или сбросить обои (current | global | <theme_id> | status)")
     p_wall.add_argument("target", nargs="?", default="status", help="current | global | <theme_id> | status")
@@ -1928,13 +1938,28 @@ def main() -> None:
             apply_theme(parent["id"], mode_override=args.mode, sync_gtk=False)
     elif cmd == "menu":
         cmd_menu()
-    elif cmd in ("gui", "wallpapers"):
+    elif cmd in ("gui", "wallpapers", "catalog"):
         gui_bin = HOME / ".local" / "bin" / "hyprtheme-gui"
-        tab = "wallpapers" if cmd == "wallpapers" else getattr(args, "tab", "themes")
+        tab = cmd if cmd in ("wallpapers", "catalog") else getattr(args, "tab", "themes")
         if gui_bin.is_file():
             os.execv(str(gui_bin), [str(gui_bin), "--tab", tab])
         else:
             cmd_menu()
+    elif cmd == "remove":
+        tid = args.theme_id.strip()
+        target_file = USER_THEMES_DIR / f"{tid}.json"
+        if not target_file.is_file():
+            print(f"Пользовательская тема не найдена (встроенные темы защищены): {target_file}", file=sys.stderr)
+            sys.exit(1)
+        target_file.unlink()
+        ov = load_overrides()
+        if tid in ov.get("themes", {}):
+            ov["themes"].pop(tid, None)
+            save_overrides(ov)
+        st = get_current_state()
+        if st.get("id") == tid:
+            apply_theme(DEFAULT_THEME_ID, mode_override=st.get("mode"))
+        print(f"Удалена тема: {tid}")
     elif cmd == "wallpaper":
         st = get_current_state()
         cur_id = st.get("id", DEFAULT_THEME_ID)

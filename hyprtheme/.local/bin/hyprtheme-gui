@@ -10,16 +10,19 @@ protection toggles, and custom theme creation directly from the UI.
 from __future__ import annotations
 
 import concurrent.futures
+import copy
 import hashlib
 import json
 import math
 import os
 import random
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -34,6 +37,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E4
 
 HOME = Path.home()
 THEMES_DIR = HOME / ".config" / "hyprtheme" / "themes"
+USER_THEMES_DIR = HOME / ".local" / "share" / "hyprtheme" / "themes"
 STATE_DIR = HOME / ".local" / "state" / "hyprtheme"
 STATE_FILE = STATE_DIR / "state.json"
 OVERRIDES_FILE = STATE_DIR / "overrides.json"
@@ -41,7 +45,34 @@ HYPRTHEME_BIN = HOME / ".local" / "bin" / "hyprtheme"
 USER_WALL_DIR = HOME / "Pictures" / "Wallpapers"
 LOCAL_BG_DIR = HOME / ".config" / "backgrounds"
 THUMBS_DIR = HOME / ".cache" / "hyprtheme" / "thumbs"
+CATALOG_CACHE_DIR = HOME / ".cache" / "hyprtheme" / "catalog"
 PID_FILE = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "hyprtheme-gui.pid"
+
+OMARCHY_API_URL = "https://omarchytheme.com/api/v1/themes.json"
+GOGH_API_URL = "https://raw.githubusercontent.com/Gogh-Co/Gogh/master/data/themes.json"
+CATALOG_CACHE_TTL = 86400  # 24 hours
+
+LAYOUT_PRESETS = [
+    ("islands", "Стиль: Острова", "catppuccin-mocha", "catppuccin-latte"),
+    ("glass", "Стиль: Стекло macOS", "liquid-obsidian", "liquid-obsidian-light"),
+    ("brutalist", "Стиль: Сетка 90°", "swiss-monochrome", "swiss-monochrome-light"),
+    ("shelf", "Стиль: Матовая полка", "warm-espresso", "warm-espresso-light"),
+    ("kanji", "Стиль: Плоский (кандзи)", "kanagawa-ink", "kanagawa-lotus"),
+    ("hud", "Стиль: Тактический HUD", "cyberpunk-hud", "cyberpunk-hud-light"),
+]
+
+HUE_FILTERS = [
+    ("all", "Все цвета"),
+    ("blue", "Синие"),
+    ("teal", "Бирюзовые"),
+    ("green", "Зелёные"),
+    ("purple", "Фиолетовые"),
+    ("red", "Красные"),
+    ("orange", "Оранжевые"),
+    ("yellow", "Жёлтые"),
+    ("pink", "Розовые"),
+    ("monochrome", "Монохром"),
+]
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
 HTTP_HEADERS = {"User-Agent": "hyprtheme-gui/1.0 (+https://github.com/vxxvvxxv/dotfiles)"}
@@ -194,19 +225,357 @@ def rounded_rect(ctx, x: float, y: float, w: float, h: float, r: float, chamfer:
 
 
 def load_themes() -> list[dict]:
-    items = []
-    if THEMES_DIR.is_dir():
-        for p in sorted(THEMES_DIR.glob("*.json")):
+    by_id: dict[str, dict] = {}
+    for base_dir, is_user in ((THEMES_DIR, False), (USER_THEMES_DIR, True)):
+        if not base_dir.is_dir():
+            continue
+        for p in sorted(base_dir.glob("*.json")):
             try:
                 d = json.loads(p.read_text(encoding="utf-8"))
                 if d.get("hidden", False):
                     continue
-                d.setdefault("id", p.stem)
-                items.append(d)
+                tid = d.setdefault("id", p.stem)
+                d["_user_installed"] = is_user
+                by_id[tid] = d
             except Exception:
                 pass
+    items = list(by_id.values())
     items.sort(key=lambda t: (t.get("order", 999), t.get("name", t["id"])))
     return items
+
+
+def norm_hex(val: str, fallback: str = "#808080") -> str:
+    s = str(val or "").strip().lstrip("#").lower()
+    if len(s) == 3 and all(ch in "0123456789abcdef" for ch in s):
+        s = "".join(ch * 2 for ch in s)
+    if len(s) == 6 and all(ch in "0123456789abcdef" for ch in s):
+        return "#" + s
+    return fallback
+
+
+def rel_lum(hx: str) -> float:
+    r, g, b = hex_rgb(hx)
+    def lin(v: float) -> float:
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+
+def contrast_ratio(c1: str, c2: str) -> float:
+    l1, l2 = rel_lum(c1), rel_lum(c2)
+    hi, lo = (l1, l2) if l1 >= l2 else (l2, l1)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def blend_hex(c1: str, c2: str, t: float) -> str:
+    r1, g1, b1 = hex_rgb(c1)
+    r2, g2, b2 = hex_rgb(c2)
+    t = max(0.0, min(1.0, t))
+    r = round((r1 * (1 - t) + r2 * t) * 255)
+    g = round((g1 * (1 - t) + g2 * t) * 255)
+    b = round((b1 * (1 - t) + b2 * t) * 255)
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def ensure_contrast_hex(fg: str, bg: str, min_ratio: float = 4.6) -> str:
+    fg = norm_hex(fg)
+    if contrast_ratio(fg, bg) >= min_ratio:
+        return fg
+    target = "#ffffff" if rel_lum(bg) < 0.35 else "#000000"
+    lo, hi, best = 0.0, 1.0, target
+    for _ in range(16):
+        mid = (lo + hi) / 2.0
+        cand = blend_hex(fg, target, mid)
+        if contrast_ratio(cand, bg) >= min_ratio:
+            best = cand
+            hi = mid
+        else:
+            lo = mid
+    return best
+
+
+def hypr_rgba_str(hx: str, alpha: float) -> str:
+    h = norm_hex(hx).lstrip("#")
+    a = max(0, min(255, round(alpha * 255)))
+    return f"rgba({h}{a:02x})"
+
+
+def classify_hue(hx: str) -> str:
+    r, g, b = hex_rgb(norm_hex(hx))
+    mx, mn = max(r, g, b), min(r, g, b)
+    delta = mx - mn
+    if mx == 0 or (delta / mx) < 0.16:
+        return "monochrome"
+    if delta == 0:
+        return "monochrome"
+    if mx == r:
+        h = (60 * ((g - b) / delta) + 360) % 360
+    elif mx == g:
+        h = (60 * ((b - r) / delta) + 120) % 360
+    else:
+        h = (60 * ((r - g) / delta) + 240) % 360
+    if h < 18 or h >= 340:
+        return "red"
+    if h < 45:
+        return "orange"
+    if h < 70:
+        return "yellow"
+    if h < 155:
+        return "green"
+    if h < 195:
+        return "teal"
+    if h < 255:
+        return "blue"
+    if h < 305:
+        return "purple"
+    return "pink"
+
+
+def safe_slug(raw: str) -> str:
+    s = re.sub(r"[^a-z0-9-]+", "-", raw.lower().replace("_", "-").replace(" ", "-"))
+    return re.sub(r"-{2,}", "-", s).strip("-")[:48] or "online-theme"
+
+
+def format_stars(n: int) -> str:
+    if n >= 1000:
+        return f"★ {n / 1000:.1f}k"
+    return f"★ {n}" if n > 0 else ""
+
+
+def fetch_catalog_cached(source: str, force_refresh: bool = False) -> list[dict]:
+    CATALOG_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cache_file = CATALOG_CACHE_DIR / f"{source}.json"
+    if not force_refresh and cache_file.is_file() and (time.time() - cache_file.stat().st_mtime) < CATALOG_CACHE_TTL:
+        try:
+            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(cached, list) and cached:
+                return cached
+        except Exception:
+            pass
+
+    entries: list[dict] = []
+    if source == "omarchy":
+        raw = fetch_json_url(OMARCHY_API_URL, timeout=18.0)
+        for row in raw.get("themes", []):
+            cols = row.get("colors") or {}
+            bg = norm_hex(cols.get("background", ""), "")
+            fg = norm_hex(cols.get("foreground", ""), "")
+            if not bg or not fg:
+                continue
+            ansi = [
+                norm_hex(cols.get(f"color{i}", ""), fg if i in (7, 15) else bg)
+                for i in range(16)
+            ]
+            accent = norm_hex(cols.get("accent", ""), ansi[4])
+            cursor = norm_hex(cols.get("cursor", ""), accent)
+            sel_bg = norm_hex(cols.get("selection_background", ""), blend_hex(bg, fg, 0.16))
+            is_light = rel_lum(bg) > 0.42
+            slug = safe_slug(row.get("slug") or row.get("name") or "omarchy")
+            hue = str(row.get("primary_hue") or "").lower().strip() or classify_hue(accent)
+            if hue in ("gray", "grey", "black", "white", "neutral"):
+                hue = "monochrome"
+            entries.append(
+                {
+                    "id": f"omarchy-{slug}",
+                    "slug": slug,
+                    "source": "omarchy",
+                    "name": str(row.get("name") or slug),
+                    "author": str(row.get("author") or "community"),
+                    "description": str(row.get("description") or ""),
+                    "stars": int(row.get("stars") or 0),
+                    "hue": hue,
+                    "is_light": is_light,
+                    "preview_url": str(row.get("preview_url") or ""),
+                    "repository": str(row.get("repository") or ""),
+                    "palette": {
+                        "bg": bg,
+                        "fg": fg,
+                        "accent": accent,
+                        "cursor": cursor,
+                        "sel_bg": sel_bg,
+                        "ansi": ansi,
+                    },
+                }
+            )
+        entries.sort(key=lambda e: (-e["stars"], e["name"].lower()))
+    else:
+        raw = fetch_json_url(GOGH_API_URL, timeout=18.0)
+        seen_ids: set[str] = set()
+        for row in raw if isinstance(raw, list) else []:
+            bg = norm_hex(row.get("background", ""), "")
+            fg = norm_hex(row.get("foreground", ""), "")
+            if not bg or not fg:
+                continue
+            ansi = [
+                norm_hex(row.get(f"color_{i:02d}", ""), fg if i in (8, 16) else bg)
+                for i in range(1, 17)
+            ]
+            accent = ansi[4] if contrast_ratio(ansi[4], bg) > 1.8 else ansi[6]
+            cursor = norm_hex(row.get("cursor", ""), accent)
+            sel_bg = blend_hex(bg, fg, 0.16)
+            var = str(row.get("variant") or "").lower()
+            is_light = (var == "light") or (var != "dark" and rel_lum(bg) > 0.42)
+            name = str(row.get("name") or "Gogh Theme")
+            slug = safe_slug(name)
+            tid = f"gogh-{slug}"
+            if tid in seen_ids:
+                continue
+            seen_ids.add(tid)
+            entries.append(
+                {
+                    "id": tid,
+                    "slug": slug,
+                    "source": "gogh",
+                    "name": name,
+                    "author": str(row.get("author_name") or row.get("author") or "Gogh"),
+                    "description": "",
+                    "stars": 0,
+                    "hue": classify_hue(accent),
+                    "is_light": is_light,
+                    "preview_url": "",
+                    "repository": "",
+                    "palette": {
+                        "bg": bg,
+                        "fg": fg,
+                        "accent": accent,
+                        "cursor": cursor,
+                        "sel_bg": sel_bg,
+                        "ansi": ansi,
+                    },
+                }
+            )
+        entries.sort(key=lambda e: e["name"].lower())
+
+    try:
+        cache_file.write_text(json.dumps(entries, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+    return entries
+
+
+def build_hyprtheme_from_online(entry: dict, layout_key: str = "islands", wallpaper_path: str = "") -> dict:
+    """Convert an Omarchy or Gogh palette entry into a WCAG-safe declarative hyprtheme JSON."""
+    is_light = bool(entry["is_light"])
+    preset = next((p for p in LAYOUT_PRESETS if p[0] == layout_key), LAYOUT_PRESETS[0])
+    base_id = preset[3] if is_light else preset[2]
+    base_file = THEMES_DIR / f"{base_id}.json"
+    if not base_file.is_file():
+        base_file = THEMES_DIR / ("catppuccin-latte.json" if is_light else "catppuccin-mocha.json")
+    theme = copy.deepcopy(json.loads(base_file.read_text(encoding="utf-8")))
+    theme.pop("adaptive", None)
+    theme.pop("hidden", None)
+
+    pal = entry["palette"]
+    bg = norm_hex(pal["bg"])
+    fg = ensure_contrast_hex(pal["fg"], bg, 5.0)
+    ansi = [norm_hex(x, fg if idx in (7, 15) else bg) for idx, x in enumerate(pal["ansi"][:16])]
+    while len(ansi) < 16:
+        ansi.append(fg)
+
+    mantle = blend_hex(bg, "#ffffff" if is_light else "#000000", 0.25 if not is_light else 0.35)
+    if is_light and rel_lum(bg) > 0.92:
+        mantle = blend_hex(bg, fg, 0.04)
+    surface = blend_hex(bg, fg, 0.11 if not is_light else 0.08)
+    border_inactive = blend_hex(bg, fg, 0.26 if not is_light else 0.22)
+    subtext = ensure_contrast_hex(blend_hex(fg, bg, 0.30), surface, 4.6)
+
+    raw_acc1 = norm_hex(pal.get("accent", ""), ansi[4])
+    raw_acc2 = ansi[5] if ansi[5] != raw_acc1 else ansi[6]
+    accent1 = ensure_contrast_hex(raw_acc1, mantle, 4.6)
+    accent2 = ensure_contrast_hex(raw_acc2, mantle, 4.6)
+    ok_col = ensure_contrast_hex(ansi[2], mantle, 4.6)
+    warn_col = ensure_contrast_hex(ansi[3], mantle, 4.6)
+    urgent_col = ensure_contrast_hex(ansi[1], mantle, 4.6)
+
+    # Keep Foot ANSI colors readable on bg
+    fixed_ansi = list(ansi)
+    for i in range(16):
+        if i == 0 and not is_light:
+            continue
+        min_cr = 4.0 if is_light else (3.4 if i == 8 else 4.0)
+        fixed_ansi[i] = ensure_contrast_hex(fixed_ansi[i], bg, min_cr)
+
+    src_label = "Omarchy" if entry["source"] == "omarchy" else "Gogh"
+    stars_txt = f" · {format_stars(entry['stars'])}" if entry.get("stars") else ""
+    mode_icon = "☀️" if is_light else "🌙"
+
+    theme["id"] = entry["id"]
+    theme["name"] = f"{entry['name']} ({mode_icon})"
+    theme["subtitle"] = f"{src_label} · {entry['author']}{stars_txt}"
+    theme["category"] = "custom"
+    theme["order"] = 450
+    theme["is_light"] = is_light
+    theme["cursor_theme"] = "Bibata-Modern-Classic" if is_light else "Bibata-Modern-Ice"
+    theme["source"] = entry["source"]
+    if wallpaper_path:
+        theme["wallpaper"] = wallpaper_path
+    else:
+        theme.pop("wallpaper", None)
+
+    theme["colors"] = {
+        "bg": bg,
+        "mantle": mantle,
+        "surface": surface,
+        "text": fg,
+        "subtext": subtext,
+        "accent1": accent1,
+        "accent2": accent2,
+        "border_active": accent1,
+        "border_inactive": border_inactive,
+        "ok": ok_col,
+        "warn": warn_col,
+        "urgent": urgent_col,
+    }
+    theme["hypr"]["active_border_colors"] = [hypr_rgba_str(accent1, 0.93), hypr_rgba_str(accent2, 0.88)]
+    theme["hypr"]["inactive_border_rgba"] = hypr_rgba_str(border_inactive, 0.72)
+    if isinstance(theme["hypr"].get("shadow"), dict):
+        theme["hypr"]["shadow"]["color"] = hypr_rgba_str("#000000" if is_light else mantle, 0.25 if is_light else 0.72)
+        theme["hypr"]["shadow"]["color_inactive"] = hypr_rgba_str("#000000" if is_light else mantle, 0.14 if is_light else 0.45)
+    theme.pop("overview", None)
+
+    theme["terminal"] = {
+        "alpha": theme.get("terminal", {}).get("alpha", 0.95),
+        "cursor": ensure_contrast_hex(pal.get("cursor", accent1), bg, 3.8),
+        "selection_bg": norm_hex(pal.get("sel_bg", surface), surface),
+        "ansi": fixed_ansi,
+    }
+    theme["nvim"] = {
+        "colorscheme": "catppuccin-latte" if is_light else "catppuccin-mocha",
+        "transparent": theme.get("nvim", {}).get("transparent", False),
+        "bg_override": bg,
+        "monochrome": False,
+    }
+    return theme
+
+
+def fetch_omarchy_wallpaper(entry: dict) -> str:
+    """Optionally download the first background image from an Omarchy theme's GitHub repo."""
+    repo = str(entry.get("repository") or "").strip()
+    if not repo or "github.com/" not in repo:
+        return ""
+    try:
+        m = re.match(r"https?://github\.com/([^/]+)/([^/]+)(?:/tree/([^/]+)(?:/(.*))?)?", repo.rstrip("/"))
+        if not m:
+            return ""
+        owner, name, ref, subpath = m.group(1), m.group(2), m.group(3), (m.group(4) or "").strip("/")
+        name = name.removesuffix(".git")
+        bg_path = f"{subpath}/backgrounds" if subpath else "backgrounds"
+        api_url = f"https://api.github.com/repos/{owner}/{name}/contents/{bg_path}"
+        if ref:
+            api_url += f"?ref={urllib.parse.quote(ref)}"
+        items = fetch_json_url(api_url, timeout=6.0)
+        if not isinstance(items, list):
+            return ""
+        for f in items:
+            dl = f.get("download_url") or ""
+            fname = str(f.get("name") or "")
+            ext = Path(fname).suffix.lower()
+            if dl and ext in IMAGE_EXTS:
+                dest = USER_WALL_DIR / f"omarchy-{entry['slug']}{ext}"
+                download_file_atomic(dl, dest, timeout=20.0)
+                return str(dest)
+    except Exception:
+        pass
+    return ""
 
 
 def read_state() -> dict:
@@ -438,14 +807,16 @@ class ThemePreviewArea(Gtk.DrawingArea):
         border_mode: str = "default",
         border_color: str = "",
         oled_bar_safe: bool = False,
+        width: int = 132,
+        height: int = 84,
     ) -> None:
         super().__init__()
         self.theme = theme
         self.border_mode = border_mode
         self.border_color = border_color
         self.oled_bar_safe = oled_bar_safe
-        self.set_content_width(132)
-        self.set_content_height(84)
+        self.set_content_width(width)
+        self.set_content_height(height)
         self.set_draw_func(self._on_draw)
 
     def _on_draw(self, _area, ctx, w: int, h: int) -> None:
@@ -1134,6 +1505,479 @@ class WallpapersTab(Gtk.Box):
         return False
 
 
+class PaletteStripArea(Gtk.DrawingArea):
+    """Draws a crisp horizontal 8-swatch palette bar for online theme cards."""
+
+    def __init__(self, colors: list[str]) -> None:
+        super().__init__()
+        self.colors = colors
+        self.set_content_height(8)
+        self.set_hexpand(True)
+        self.set_draw_func(self._on_draw)
+
+    def _on_draw(self, _area, ctx, w: int, h: int) -> None:
+        if not self.colors or w <= 0 or h <= 0:
+            return
+        rounded_rect(ctx, 0, 0, w, h, 4)
+        ctx.clip()
+        sw = w / len(self.colors)
+        for i, col in enumerate(self.colors):
+            ctx.set_source_rgb(*hex_rgb(col))
+            ctx.rectangle(i * sw, 0, sw + 0.5, h)
+            ctx.fill()
+
+
+class CatalogTab(Gtk.Box):
+    """Online theme browser: Omarchy (729 Hyprland themes + real screenshots) & Gogh (1279 palettes)."""
+
+    PAGE_SIZE = 30
+
+    def __init__(self, window: HyprthemeWindow) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.win = window
+        self.loaded_once = False
+        self.source = "omarchy"  # "omarchy" | "gogh"
+        self.mode_filter = "all"  # "all" | "dark" | "light"
+        self.hue_filter = "all"
+        self.layout_key = "islands"
+        self.all_entries: list[dict] = []
+        self.filtered: list[dict] = []
+        self.shown_count = 0
+        self.req_gen = 0
+        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=6)
+
+        toolbar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        toolbar.set_margin_top(10)
+        toolbar.set_margin_bottom(8)
+        toolbar.set_margin_start(14)
+        toolbar.set_margin_end(14)
+
+        # Row 1: Source switcher + Instant search + Refresh
+        row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+
+        src_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        src_box.add_css_class("linked")
+        self.src_omarchy_btn = Gtk.ToggleButton(label="🔥 Omarchy (скриншоты)")
+        self.src_omarchy_btn.set_active(True)
+        self.src_omarchy_btn.set_tooltip_text("729 тем сообщества Hyprland с реальными скриншотами рабочего стола")
+        self.src_omarchy_btn.connect("toggled", self._on_source_toggled, "omarchy")
+        self.src_gogh_btn = Gtk.ToggleButton(label="🎨 Gogh (палитры)")
+        self.src_gogh_btn.set_group(self.src_omarchy_btn)
+        self.src_gogh_btn.set_tooltip_text("1279 классических цветовых схем (Dracula, Gruvbox, One Dark, Ayu...) с Cairo-превью")
+        self.src_gogh_btn.connect("toggled", self._on_source_toggled, "gogh")
+        src_box.append(self.src_omarchy_btn)
+        src_box.append(self.src_gogh_btn)
+        row1.append(src_box)
+
+        self.search_entry = Gtk.SearchEntry(placeholder_text="Поиск темы или автора (gruvbox, dracula, nord, everforest...)")
+        self.search_entry.set_hexpand(True)
+        self.search_entry.connect("search-changed", lambda _e: self._apply_filters())
+        row1.append(self.search_entry)
+
+        refresh_btn = Gtk.Button(label="↻")
+        refresh_btn.set_tooltip_text("Обновить индекс каталога из сети (сбросить кэш)")
+        refresh_btn.connect("clicked", lambda _b: self.load_catalog(force_refresh=True))
+        row1.append(refresh_btn)
+
+        toolbar.append(row1)
+
+        # Row 2: Mode + Hue + Layout preset + Native wallpaper option
+        ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        ctrl.add_css_class("oled-banner")
+
+        mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        mode_box.add_css_class("linked")
+        self.m_all_btn = Gtk.ToggleButton(label="Все")
+        self.m_all_btn.add_css_class("border-chip")
+        self.m_all_btn.set_active(True)
+        self.m_dark_btn = Gtk.ToggleButton(label="🌙 Тёмные")
+        self.m_dark_btn.add_css_class("border-chip")
+        self.m_dark_btn.set_group(self.m_all_btn)
+        self.m_light_btn = Gtk.ToggleButton(label="☀️ Светлые")
+        self.m_light_btn.add_css_class("border-chip")
+        self.m_light_btn.set_group(self.m_all_btn)
+        self.m_all_btn.connect("toggled", self._on_mode_toggled, "all")
+        self.m_dark_btn.connect("toggled", self._on_mode_toggled, "dark")
+        self.m_light_btn.connect("toggled", self._on_mode_toggled, "light")
+        mode_box.append(self.m_all_btn)
+        mode_box.append(self.m_dark_btn)
+        mode_box.append(self.m_light_btn)
+        ctrl.append(mode_box)
+
+        self.hue_dd = Gtk.DropDown.new_from_strings([lbl for _k, lbl in HUE_FILTERS])
+        self.hue_dd.set_tooltip_text("Фильтр по основному оттенку темы")
+        self.hue_dd.connect("notify::selected", self._on_hue_changed)
+        ctrl.append(self.hue_dd)
+
+        self.layout_dd = Gtk.DropDown.new_from_strings([lbl for _k, lbl, _d, _l in LAYOUT_PRESETS])
+        self.layout_dd.set_tooltip_text("Геометрия окон и стиль Waybar для устанавливаемой темы")
+        self.layout_dd.connect("notify::selected", self._on_layout_changed)
+        ctrl.append(self.layout_dd)
+
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        ctrl.append(spacer)
+
+        self.wall_chk = Gtk.CheckButton(label="🖼️ Обои темы")
+        self.wall_chk.set_active(True)
+        self.wall_chk.set_tooltip_text("При установке темы из Omarchy пробовать скачать её родные обои из GitHub-репозитория")
+        ctrl.append(self.wall_chk)
+
+        toolbar.append(ctrl)
+        self.append(toolbar)
+
+        # Scrollable card grid
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_vexpand(True)
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        content.set_margin_top(4)
+        content.set_margin_bottom(14)
+        content.set_margin_start(14)
+        content.set_margin_end(14)
+
+        self.spinner_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.spinner_box.set_halign(Gtk.Align.CENTER)
+        self.spinner_box.set_margin_top(20)
+        self.spinner = Gtk.Spinner()
+        self.spinner_lbl = Gtk.Label(label="Загрузка каталога тем...")
+        self.spinner_lbl.add_css_class("dim-label")
+        self.spinner_box.append(self.spinner)
+        self.spinner_box.append(self.spinner_lbl)
+        self.spinner_box.set_visible(False)
+        content.append(self.spinner_box)
+
+        self.empty_lbl = Gtk.Label(label="", wrap=True)
+        self.empty_lbl.add_css_class("dim-label")
+        self.empty_lbl.set_margin_top(24)
+        self.empty_lbl.set_visible(False)
+        content.append(self.empty_lbl)
+
+        self.flow = Gtk.FlowBox()
+        self.flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.flow.set_homogeneous(True)
+        self.flow.set_min_children_per_line(2)
+        self.flow.set_max_children_per_line(3)
+        self.flow.set_row_spacing(10)
+        self.flow.set_column_spacing(10)
+        content.append(self.flow)
+
+        self.more_btn = Gtk.Button(label="Показать ещё темы")
+        self.more_btn.set_halign(Gtk.Align.CENTER)
+        self.more_btn.set_margin_top(6)
+        self.more_btn.set_visible(False)
+        self.more_btn.connect("clicked", lambda _b: self._append_next_page())
+        content.append(self.more_btn)
+
+        scrolled.set_child(content)
+        self.append(scrolled)
+
+    def ensure_loaded(self) -> None:
+        if not self.loaded_once:
+            self.loaded_once = True
+            self.load_catalog(force_refresh=False)
+
+    def _on_source_toggled(self, btn: Gtk.ToggleButton, src: str) -> None:
+        if not btn.get_active():
+            return
+        self.source = src
+        self.wall_chk.set_visible(src == "omarchy")
+        self.load_catalog(force_refresh=False)
+
+    def _on_mode_toggled(self, btn: Gtk.ToggleButton, mode: str) -> None:
+        if btn.get_active():
+            self.mode_filter = mode
+            self._apply_filters()
+
+    def _on_hue_changed(self, dd: Gtk.DropDown, _pspec) -> None:
+        idx = dd.get_selected()
+        if 0 <= idx < len(HUE_FILTERS):
+            self.hue_filter = HUE_FILTERS[idx][0]
+            self._apply_filters()
+
+    def _on_layout_changed(self, dd: Gtk.DropDown, _pspec) -> None:
+        idx = dd.get_selected()
+        if 0 <= idx < len(LAYOUT_PRESETS):
+            self.layout_key = LAYOUT_PRESETS[idx][0]
+            if self.source == "gogh" and self.filtered:
+                self._render_reset()
+
+    def _clear_grid(self) -> None:
+        child = self.flow.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            self.flow.remove(child)
+            child = nxt
+
+    def load_catalog(self, force_refresh: bool = False) -> None:
+        self.req_gen += 1
+        gen = self.req_gen
+        src = self.source
+
+        self._clear_grid()
+        self.more_btn.set_visible(False)
+        self.empty_lbl.set_visible(False)
+        self.spinner_box.set_visible(True)
+        self.spinner.start()
+        self.win.status_label.set_text(
+            "Загрузка каталога Omarchy (729 тем)..." if src == "omarchy" else "Загрузка палитр Gogh (1279 тем)..."
+        )
+
+        def worker() -> None:
+            try:
+                entries = fetch_catalog_cached(src, force_refresh=force_refresh)
+                GLib.idle_add(self._on_catalog_loaded, gen, entries, "")
+            except Exception as exc:
+                GLib.idle_add(self._on_catalog_loaded, gen, [], str(exc))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_catalog_loaded(self, gen: int, entries: list[dict], error: str) -> bool:
+        if gen != self.req_gen:
+            return False
+        self.spinner.stop()
+        self.spinner_box.set_visible(False)
+        if error:
+            self.empty_lbl.set_text(f"Не удалось загрузить онлайн-каталог ({error}).\nПроверьте подключение к интернету и нажмите ↻.")
+            self.empty_lbl.set_visible(True)
+            self.win.status_label.set_text(f"Ошибка загрузки каталога: {error}")
+            return False
+
+        self.all_entries = entries
+        self._apply_filters()
+        return False
+
+    def _apply_filters(self) -> None:
+        q = self.search_entry.get_text().strip().lower()
+        out = []
+        for e in self.all_entries:
+            if self.mode_filter == "dark" and e["is_light"]:
+                continue
+            if self.mode_filter == "light" and not e["is_light"]:
+                continue
+            if self.hue_filter != "all" and e["hue"] != self.hue_filter:
+                continue
+            if q:
+                hay = f"{e['name']} {e['slug']} {e['author']} {e['hue']} {e.get('description', '')}".lower()
+                if q not in hay:
+                    continue
+            out.append(e)
+        self.filtered = out
+        self._render_reset()
+
+    def _render_reset(self) -> None:
+        self.req_gen += 1
+        self._clear_grid()
+        self.shown_count = 0
+        if not self.filtered:
+            self.empty_lbl.set_text("По выбранным фильтрам темы не найдены.")
+            self.empty_lbl.set_visible(True)
+            self.more_btn.set_visible(False)
+            self.win.status_label.set_text("Тем найдено: 0")
+            return
+        self.empty_lbl.set_visible(False)
+        self._append_next_page()
+
+    def _installed_ids(self) -> set[str]:
+        return {t["id"] for t in self.win.themes}
+
+    def _append_next_page(self) -> None:
+        gen = self.req_gen
+        installed = self._installed_ids()
+        batch = self.filtered[self.shown_count : self.shown_count + self.PAGE_SIZE]
+        for entry in batch:
+            self.flow.append(self._build_catalog_card(entry, entry["id"] in installed, gen))
+        self.shown_count += len(batch)
+        rem = len(self.filtered) - self.shown_count
+        if rem > 0:
+            self.more_btn.set_label(f"Показать ещё ({rem} осталось)")
+            self.more_btn.set_visible(True)
+        else:
+            self.more_btn.set_visible(False)
+        self.win.status_label.set_text(
+            f"Каталог ({self.source}): показано {self.shown_count} из {len(self.filtered)}  ·  Скачанные темы сохраняются в ~/.local/share/hyprtheme/themes"
+        )
+
+    def _build_catalog_card(self, entry: dict, is_installed: bool, gen: int) -> Gtk.Widget:
+        is_active = entry["id"] == self.win.active_id
+
+        frame = Gtk.Frame()
+        frame.add_css_class("wall-card")
+        if is_active:
+            frame.add_css_class("wall-card-active")
+
+        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+
+        overlay = Gtk.Overlay()
+        pal = entry["palette"]
+        if entry["source"] == "omarchy" and entry.get("preview_url"):
+            pic = Gtk.Picture()
+            pic.set_size_request(264, 148)
+            pic.set_content_fit(Gtk.ContentFit.COVER)
+            pic.set_can_shrink(True)
+            pic.add_css_class("wall-thumb")
+            overlay.set_child(pic)
+            self._load_preview_async(entry["preview_url"], pic, gen)
+        else:
+            preview_theme = build_hyprtheme_from_online(entry, layout_key=self.layout_key)
+            prev = ThemePreviewArea(preview_theme, width=264, height=148)
+            overlay.set_child(prev)
+
+        # Top-left: Light/Dark + Installed badge
+        tl_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        tl_box.set_halign(Gtk.Align.START)
+        tl_box.set_valign(Gtk.Align.START)
+        tl_box.set_margin_top(6)
+        tl_box.set_margin_start(6)
+
+        mode_badge = Gtk.Label(label="☀️ Светлая" if entry["is_light"] else "🌙 Тёмная")
+        mode_badge.add_css_class("wall-badge")
+        tl_box.append(mode_badge)
+
+        if is_active:
+            act_b = Gtk.Label(label="● Активна")
+            act_b.add_css_class("wall-badge-active")
+            tl_box.append(act_b)
+        elif is_installed:
+            inst_b = Gtk.Label(label="✓ Скачана")
+            inst_b.add_css_class("wall-badge-active")
+            tl_box.append(inst_b)
+        overlay.add_overlay(tl_box)
+
+        # Top-right: GitHub stars (Omarchy)
+        stars_txt = format_stars(entry.get("stars", 0))
+        if stars_txt:
+            st_lbl = Gtk.Label(label=stars_txt)
+            st_lbl.add_css_class("wall-badge")
+            st_lbl.set_halign(Gtk.Align.END)
+            st_lbl.set_valign(Gtk.Align.START)
+            st_lbl.set_margin_top(6)
+            st_lbl.set_margin_end(6)
+            overlay.add_overlay(st_lbl)
+
+        vbox.append(overlay)
+
+        # 8-color palette strip for Omarchy cards (Gogh Cairo preview already has one)
+        if entry["source"] == "omarchy":
+            ansi = pal["ansi"]
+            strip_cols = [
+                pal["bg"],
+                pal["sel_bg"],
+                pal["accent"],
+                ansi[5],
+                ansi[2],
+                ansi[3],
+                ansi[1],
+                pal["fg"],
+            ]
+            vbox.append(PaletteStripArea(strip_cols))
+
+        # Title + author + actions row
+        info_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+
+        txt_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        txt_box.set_hexpand(True)
+        name_lbl = Gtk.Label(label=entry["name"], xalign=0.0)
+        name_lbl.add_css_class("caption-heading")
+        name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        name_lbl.set_max_width_chars(20)
+        auth_lbl = Gtk.Label(label=f"by {entry['author']}", xalign=0.0)
+        auth_lbl.add_css_class("caption")
+        auth_lbl.add_css_class("dim-label")
+        auth_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        auth_lbl.set_max_width_chars(20)
+        txt_box.append(name_lbl)
+        txt_box.append(auth_lbl)
+        info_row.append(txt_box)
+
+        if is_installed:
+            app_btn = Gtk.Button(label="Активна" if is_active else "Применить")
+            app_btn.add_css_class("border-chip")
+            if not is_active:
+                app_btn.add_css_class("suggested-action")
+            app_btn.connect("clicked", lambda _b, e=entry: self.win._on_apply_clicked(None, e["id"], None))
+            info_row.append(app_btn)
+
+            del_btn = Gtk.Button(label="🗑")
+            del_btn.add_css_class("border-chip")
+            del_btn.add_css_class("flat")
+            del_btn.set_tooltip_text("Удалить скачанную тему")
+            del_btn.connect("clicked", lambda _b, e=entry: self.win._on_remove_user_theme(e["id"]))
+            info_row.append(del_btn)
+        else:
+            dl_btn = Gtk.Button(label="Скачать")
+            dl_btn.add_css_class("border-chip")
+            dl_btn.add_css_class("suggested-action")
+            dl_btn.set_tooltip_text("Сохранить палитру в ~/.local/share/hyprtheme/themes и сразу применить")
+            dl_btn.connect("clicked", self._on_install_clicked, entry)
+            info_row.append(dl_btn)
+
+        vbox.append(info_row)
+        frame.set_child(vbox)
+        return frame
+
+    def _load_preview_async(self, url: str, pic: Gtk.Picture, gen: int) -> None:
+        def job() -> None:
+            if gen != self.req_gen:
+                return
+            try:
+                ext = Path(urllib.parse.urlparse(url).path).suffix.lower() or ".png"
+                if ext not in IMAGE_EXTS:
+                    ext = ".png"
+                tname = "cat-" + hashlib.sha1(url.encode("utf-8")).hexdigest()[:16] + ext
+                src = download_file_atomic(url, THUMBS_DIR / tname, timeout=15.0)
+                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(src), 320, 180, True)
+                tex = Gdk.Texture.new_for_pixbuf(pb)
+                if gen == self.req_gen:
+                    GLib.idle_add(pic.set_paintable, tex)
+            except Exception:
+                pass
+
+        self.pool.submit(job)
+
+    def _on_install_clicked(self, btn: Gtk.Button, entry: dict) -> None:
+        btn.set_sensitive(False)
+        btn.set_label("...")
+        layout_key = self.layout_key
+        want_wall = self.wall_chk.get_active() and entry["source"] == "omarchy"
+        self.win.status_label.set_text(f"Установка темы «{entry['name']}»...")
+
+        def worker() -> None:
+            try:
+                wall_path = fetch_omarchy_wallpaper(entry) if want_wall else ""
+                theme_json = build_hyprtheme_from_online(entry, layout_key=layout_key, wallpaper_path=wall_path)
+                USER_THEMES_DIR.mkdir(parents=True, exist_ok=True)
+                dest = USER_THEMES_DIR / f"{theme_json['id']}.json"
+                dest.write_text(json.dumps(theme_json, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                subprocess.run([str(HYPRTHEME_BIN), "set", theme_json["id"]], check=False)
+                GLib.idle_add(self._after_installed, theme_json["id"], entry["name"], bool(wall_path), "")
+            except Exception as exc:
+                GLib.idle_add(self._after_installed, entry["id"], entry["name"], False, str(exc))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _after_installed(self, tid: str, name: str, got_wall: bool, error: str) -> bool:
+        if error:
+            self.win.status_label.set_text(f"Ошибка установки «{name}»: {error}")
+            self._render_reset()
+            return False
+        self.win.themes = load_themes()
+        self.win.active_id = tid
+        self.win.overrides = read_overrides()
+        self.win._populate_cards()
+        if hasattr(self.win, "wallpapers_tab"):
+            self.win.wallpapers_tab.refresh_theme_context()
+        self._render_reset()
+        extra = " + родные обои" if got_wall else ""
+        self.win.status_label.set_text(f"Установлена и применена тема «{name}»{extra} (доступна также во вкладке «Темы» → «Свои»)")
+        return False
+
+    def refresh_installed_badges(self) -> None:
+        if self.filtered:
+            self._render_reset()
+
+
 class HyprthemeWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application, initial_tab: str = "themes") -> None:
         super().__init__(application=app, title="Темы и обои Hyprland")
@@ -1233,6 +2077,13 @@ class HyprthemeWindow(Adw.ApplicationWindow):
         self.stack.add_titled_with_icon(
             self.wallpapers_tab, "wallpapers", "Обои", "preferences-desktop-wallpaper-symbolic"
         )
+
+        # --- Page 3: Online Theme Catalog ---
+        self.catalog_tab = CatalogTab(self)
+        self.stack.add_titled_with_icon(
+            self.catalog_tab, "catalog", "Каталог", "folder-download-symbolic"
+        )
+
         self.stack.connect("notify::visible-child-name", self._on_tab_switched)
         root_box.append(self.stack)
 
@@ -1258,6 +2109,9 @@ class HyprthemeWindow(Adw.ApplicationWindow):
         if initial_tab == "wallpapers":
             self.stack.set_visible_child_name("wallpapers")
             self.wallpapers_tab.ensure_loaded()
+        elif initial_tab == "catalog":
+            self.stack.set_visible_child_name("catalog")
+            self.catalog_tab.ensure_loaded()
 
     def _on_tab_switched(self, stack: Adw.ViewStack, _pspec) -> None:
         name = stack.get_visible_child_name()
@@ -1265,6 +2119,8 @@ class HyprthemeWindow(Adw.ApplicationWindow):
         if name == "wallpapers":
             self.wallpapers_tab.refresh_theme_context()
             self.wallpapers_tab.ensure_loaded()
+        elif name == "catalog":
+            self.catalog_tab.ensure_loaded()
 
     def _build_oled_banner(self) -> Gtk.Widget:
         banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
@@ -1590,6 +2446,12 @@ class HyprthemeWindow(Adw.ApplicationWindow):
             mode_row.append(b_day)
             mode_row.append(b_night)
             act_box.append(mode_row)
+        elif t.get("_user_installed"):
+            del_btn = Gtk.Button(label="🗑 Удалить")
+            del_btn.add_css_class("flat")
+            del_btn.set_tooltip_text("Удалить скачанную тему из ~/.local/share/hyprtheme/themes")
+            del_btn.connect("clicked", lambda _b, target=tid: self._on_remove_user_theme(target))
+            act_box.append(del_btn)
 
         row.append(act_box)
         frame.set_child(row)
@@ -1643,12 +2505,35 @@ class HyprthemeWindow(Adw.ApplicationWindow):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _on_remove_user_theme(self, theme_id: str) -> None:
+        self.status_label.set_text(f"Удаление темы {theme_id}...")
+
+        def worker() -> None:
+            subprocess.run([str(HYPRTHEME_BIN), "remove", theme_id], check=False)
+            GLib.idle_add(self._after_removed, theme_id)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _after_removed(self, theme_id: str) -> bool:
+        self.themes = load_themes()
+        self.active_id = read_active_id()
+        self.overrides = read_overrides()
+        self._populate_cards()
+        if hasattr(self, "wallpapers_tab"):
+            self.wallpapers_tab.refresh_theme_context()
+        if hasattr(self, "catalog_tab"):
+            self.catalog_tab.refresh_installed_badges()
+        self.status_label.set_text(f"Тема {theme_id} удалена")
+        return False
+
     def _after_applied(self, theme_id: str) -> bool:
         self.active_id = theme_id
         self.overrides = read_overrides()
         self._populate_cards()
         if hasattr(self, "wallpapers_tab"):
             self.wallpapers_tab.refresh_theme_context()
+        if hasattr(self, "catalog_tab"):
+            self.catalog_tab.refresh_installed_badges()
         self.status_label.set_text(f"Активна тема: {theme_id} (применено ко всему окружению)")
         return False
 
@@ -1698,11 +2583,11 @@ def main() -> None:
     initial_tab = "themes"
     argv = sys.argv[1:]
     for i, arg in enumerate(argv):
-        if arg == "--tab" and i + 1 < len(argv) and argv[i + 1] in ("themes", "wallpapers"):
+        if arg == "--tab" and i + 1 < len(argv) and argv[i + 1] in ("themes", "wallpapers", "catalog"):
             initial_tab = argv[i + 1]
         elif arg.startswith("--tab="):
             val = arg.split("=", 1)[1]
-            if val in ("themes", "wallpapers"):
+            if val in ("themes", "wallpapers", "catalog"):
                 initial_tab = val
 
     toggle_if_running()
