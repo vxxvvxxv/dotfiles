@@ -41,6 +41,7 @@ yay -S --needed neovim \
   wget \
   unzip \
   stow \
+  pacman-contrib \
   starship \
   zoxide \
   xclip \

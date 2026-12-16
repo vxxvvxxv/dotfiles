@@ -15,6 +15,7 @@
     "battery",
     "hyprland/language",
     "custom/weather",
+    "custom/updates",
     "custom/theme",
     "clock",
   ],
@@ -50,6 +51,15 @@
     "interval": 900,
     "on-click": "rm -f /tmp/waybar-weather-astana.json && pkill -RTMIN+10 -x waybar || true",
     "signal": 10,
+  },
+
+  "custom/updates": {
+    "exec": "~/.config/waybar/scripts/updates.sh",
+    "return-type": "json",
+    "interval": 3600,
+    "signal": 11,
+    "on-click": "foot --app-id=waybar-updates -e ~/.config/waybar/scripts/update-system.sh",
+    "on-click-right": "rm -f /tmp/waybar-updates.cache && pkill -RTMIN+11 -x waybar || true",
   },
 
   "hyprland/window": {

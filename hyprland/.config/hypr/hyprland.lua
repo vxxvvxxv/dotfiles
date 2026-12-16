@@ -847,6 +847,14 @@ hl.window_rule({
 	size = { 960, 690 },
 })
 
+hl.window_rule({
+	name = "float-waybar-updates",
+	match = { class = "^waybar-updates$" },
+	float = true,
+	center = true,
+	size = { 960, 640 },
+})
+
 -- Авто-float системных диалогов, утилит сети/Bluetooth и редактора скриншотов Satty
 hl.window_rule({
 	name = "float-system-dialogs",

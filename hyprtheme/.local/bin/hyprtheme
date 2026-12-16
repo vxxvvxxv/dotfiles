@@ -695,6 +695,10 @@ def generate_waybar_files(theme: dict, parent_theme: dict) -> tuple[str, str]:
 #mpris {{ padding: {pad_y} 9px; color: {c['subtext']}; font-weight: 500; }}
 #mpris.playing {{ color: {c['text']}; }}
 #custom-weather {{ padding: {pad_y} 8px; color: {c['text']}; }}
+#custom-updates {{ padding: {pad_y} 8px; color: {c['subtext']}; }}
+#custom-updates.has-updates {{ color: {c['warn']}; font-weight: 700; }}
+#custom-updates.reboot {{ color: {ui['accent_fg']}; font-weight: 700; }}
+#custom-updates.up-to-date {{ color: {c['subtext']}; }}
 #custom-recording.recording {{ color: {c['urgent']}; font-weight: 800; padding: {pad_y} 9px; }}
 #custom-recording.idle {{ padding: 0; margin: 0; border: none; background: transparent; }}
 tooltip {{
@@ -744,7 +748,7 @@ window#waybar {{
 #workspaces button.urgent {{ background: {c['urgent']}; color: {ui['on_urgent']}; }}
 #workspaces button:hover {{ background: {c['surface']}; color: {ui['accent_fg_surface']}; }}
 #window {{ color: {c['subtext']}; font-weight: 500; }}
-#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-theme, #clock {{
+#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-updates, #custom-theme, #clock {{
     padding: 4px 8px;
     margin: 0 1px;
     border-radius: 4px;
@@ -752,7 +756,7 @@ window#waybar {{
     transition: background-color 0.18s ease, color 0.18s ease;
 }}
 {common_states}
-#mpris:hover, #custom-recording.recording:hover, #custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-weather:hover, #custom-theme:hover, #clock:hover {{
+#mpris:hover, #custom-recording.recording:hover, #custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-weather:hover, #custom-updates:hover, #custom-theme:hover, #clock:hover {{
     background: {c['surface']};
     color: {ui['accent_fg_surface']};
 }}
@@ -793,7 +797,7 @@ window#waybar > box {{
 #workspaces button.urgent {{ background: {c['urgent']}; color: {ui['on_urgent']}; }}
 #workspaces button:hover {{ background: {c['surface']}; color: {c['text']}; }}
 #window {{ color: {c['subtext']}; font-weight: 500; }}
-#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-theme, #clock {{
+#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-updates, #custom-theme, #clock {{
     background: {c['surface']};
     padding: 2px 8px;
     margin: 0 2px;
@@ -802,7 +806,7 @@ window#waybar > box {{
     transition: background-color 0.2s ease, color 0.2s ease;
 }}
 {common_states}
-#mpris:hover, #custom-recording.recording:hover, #custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-weather:hover, #custom-theme:hover, #clock:hover {{
+#mpris:hover, #custom-recording.recording:hover, #custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-weather:hover, #custom-updates:hover, #custom-theme:hover, #clock:hover {{
     background: {c['border_inactive']};
     color: {shelf_hover_fg};
 }}
@@ -835,7 +839,7 @@ window#waybar {{
 #workspaces button.urgent {{ background: {c['urgent']}; color: {ui['on_urgent']}; }}
 #workspaces button:hover {{ background: {c['surface']}; color: {c['text']}; }}
 #window {{ color: {c['subtext']}; }}
-#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-theme, #clock {{
+#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-updates, #custom-theme, #clock {{
     padding: 4px 9px;
     margin: 0;
     border-left: 1px solid {c['border_inactive']};
@@ -843,7 +847,7 @@ window#waybar {{
 }}
 {common_states}
 #clock {{ background: {c['surface']}; padding: 4px 11px; }}
-#mpris:hover, #custom-recording.recording:hover, #custom-expand:hover, #temperature:hover, #temperature.critical:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #battery.charging:hover, #battery.plugged:hover, #battery.warning:not(.charging):hover, #battery.critical:not(.charging):hover, #language:hover, #custom-weather:hover, #custom-theme:hover, #clock:hover {{
+#mpris:hover, #custom-recording.recording:hover, #custom-expand:hover, #temperature:hover, #temperature.critical:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #battery.charging:hover, #battery.plugged:hover, #battery.warning:not(.charging):hover, #battery.critical:not(.charging):hover, #language:hover, #custom-weather:hover, #custom-updates:hover, #custom-updates.has-updates:hover, #custom-updates.up-to-date:hover, #custom-updates.reboot:hover, #custom-theme:hover, #clock:hover {{
     background: {c['accent1']};
     color: {ui['on_accent']};
 }}
@@ -889,13 +893,13 @@ window#waybar.empty .modules-center {{ background: transparent; border-color: tr
 #workspaces button.urgent {{ background: {c['urgent']}; color: {ui['on_urgent']}; }}
 #workspaces button:hover {{ background: {c['surface']}; color: {ensure_contrast(c['accent2'], c['surface'], 4.6)}; }}
 #window {{ color: {ui['accent_fg']}; }}
-#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-theme, #clock {{
+#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-updates, #custom-theme, #clock {{
     padding: 2px 8px;
     margin: 0 1px;
     color: {c['text']};
 }}
 {common_states}
-#mpris:hover, #custom-recording.recording:hover, #custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-weather:hover, #custom-theme:hover, #clock:hover {{
+#mpris:hover, #custom-recording.recording:hover, #custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-weather:hover, #custom-updates:hover, #custom-theme:hover, #clock:hover {{
     background: {hex_to_rgba_css(c['accent1'], 0.18)};
     color: {hud_hover_fg};
 }}
@@ -965,7 +969,7 @@ window#waybar.empty .modules-center {{
 #workspaces button.urgent {{ background: {c['urgent']}; color: {ui['on_urgent']}; }}
 #workspaces button:hover {{ background: {surf_rgba}; color: {c['text']}; }}
 #window {{ color: {c['subtext']}; font-weight: 500; }}
-#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-theme, #clock {{
+#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-updates, #custom-theme, #clock {{
     padding: 2px 8px;
     margin: 0 1px;
     border-radius: {inner_rad}px;
@@ -973,7 +977,7 @@ window#waybar.empty .modules-center {{
     transition: background-color 0.2s ease, color 0.2s ease;
 }}
 {common_states}
-#mpris:hover, #custom-recording.recording:hover, #custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-weather:hover, #custom-theme:hover, #clock:hover {{
+#mpris:hover, #custom-recording.recording:hover, #custom-expand:hover, #temperature:hover, #network:hover, #pulseaudio:hover, #custom-brightness:hover, #battery:hover, #language:hover, #custom-weather:hover, #custom-updates:hover, #custom-theme:hover, #clock:hover {{
     background: {surf_rgba};
     color: {ui['accent_fg_surface']};
 }}
@@ -992,7 +996,7 @@ window#waybar > box,
     border-right-color: transparent;
 }}
 #workspaces button,
-#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-theme, #clock {{
+#mpris, #custom-recording, #custom-expand, #tray, #temperature, #network, #pulseaudio, #custom-brightness, #battery, #language, #custom-weather, #custom-updates, #custom-theme, #clock {{
     border-left-color: transparent;
     border-right-color: transparent;
 }}
