@@ -82,6 +82,7 @@ yay -S --needed hyprland \
   socat \
   wl-clipboard \
   playerctl \
+  mpv \
   polkit-kde-agent \
   xdg-desktop-portal-hyprland \
   xdg-desktop-portal-gtk \

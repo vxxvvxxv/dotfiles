@@ -19,6 +19,7 @@ PACKAGES=(
   hyprtheme
   kanshi
   kernel-mgr
+  mpv
   nvim
   rclone
   swaync
