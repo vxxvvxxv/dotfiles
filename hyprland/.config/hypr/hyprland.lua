@@ -96,6 +96,7 @@ end
 hl.config({
 	render = {
 		cm_auto_hdr = 1, -- 1 — автопереключение ТВ в HDR при полноэкранном видео
+		send_content_type = false, -- не отправлять HDMI Content Type на ТВ, чтобы в полноэкранном режиме не сбивался уровень чёрного
 		-- cm_fs_passthrough = 1, -- проброс метаданных цвета (для версий Hyprland до 0.55; в 0.55+ работает автоматически)
 	},
 	cursor = {
@@ -132,7 +133,7 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd("sleep 0.6 && ~/.local/bin/hyprtheme restore")
 	hl.exec_cmd("swaync")
 	hl.exec_cmd("hypridle")
-	hl.exec_cmd("command -v hyprsunset >/dev/null && hyprsunset")
+	hl.exec_cmd("~/.config/hypr/nightlight.sh sync")
 	hl.exec_cmd("command -v cliphist >/dev/null && wl-paste --type text --watch cliphist store")
 	hl.exec_cmd("command -v cliphist >/dev/null && wl-paste --type image --watch cliphist store")
 	hl.exec_cmd("command -v dropbox >/dev/null && dropbox")
@@ -158,6 +159,14 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd(
 		"dbus-update-activation-environment --systemd PATH WAYLAND_DISPLAY XDG_CURRENT_DESKTOP QT_QPA_PLATFORMTHEME HYPRLAND_INSTANCE_SIGNATURE"
 	)
+end)
+
+hl.on("monitor.added", function()
+	hl.exec_cmd("~/.config/hypr/nightlight.sh sync")
+end)
+
+hl.on("monitor.removed", function()
+	hl.exec_cmd("~/.config/hypr/nightlight.sh sync")
 end)
 
 -----------------------------
