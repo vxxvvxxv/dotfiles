@@ -1,0 +1,20 @@
+--- a/src/wrapper.c
++++ b/src/wrapper.c
+@@ -53,7 +53,7 @@
+ 
+ int cancel_flg;
+ 
+-#define CUPS_READ_LINE	128
++#define CUPS_READ_LINE	1
+ #define DEBUG_PATH "/tmp/eps_wrapper.txt"
+ #define HAVE_DEBUG 0
+ #if (HAVE_DEBUG)
+@@ -426,7 +426,7 @@
+ 		}
+ 
+ 		int left_lines = header.cupsHeight;	
+-		while(!cancel_flg)		
++		while(!cancel_flg && left_lines > 0)		
+ 		{
+ 			int cups_read_lines;
+ 			if(left_lines >= CUPS_READ_LINE){
